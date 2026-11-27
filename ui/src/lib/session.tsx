@@ -1,17 +1,17 @@
-// The signed-in session: the sign-in gate, the sealed transport, and who the
-// caller is to this register.
+// The signed-in session: the sign-in gate, the channel to the enclave, and
+// who the caller is to this register.
 //
-// One AuthFrame for the life of the page. `connect()` does the whole job
-// (silent restore, one-tap re-approval, or the full sign-in) and the sealed
-// session it returns recovers itself when the enclave forgets it. This
-// provider only follows the session's liveness: it shows the gate again,
-// over the console, when the enclave needs the holder, and never tears the
-// console down on a transport blip.
+// One AuthFrame for the life of the page. `connect()` restores the session
+// silently or runs the sign-in; `app()` opens the channel to the register
+// (sealed for a wallet session, direct otherwise), which recovers itself when
+// the enclave forgets it. This provider only follows the channel's liveness:
+// it asks the holder again, over the console, when the channel cannot
+// continue, and never tears the console down on a transport blip.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { authConfig, direct, sealed, signInProviders, appAudience } from './config';
-import type { AuthFrame, SealedSessionState } from './privasys';
-import { ApiError, bearerTransport, devTransport, sealedTransport, type Transport } from './transport';
+import type { AuthFrame, ChannelState } from './privasys';
+import { ApiError, channelTransport, devTransport, type Transport } from './transport';
 import type { Me } from './types';
 
 interface SessionValue {
@@ -20,11 +20,14 @@ interface SessionValue {
     /** The role requests are made under; empty takes the register's default. */
     role: string;
     setRole: (role: string) => void;
-    /** Liveness of the sealed session (always ok on a development instance). */
-    sessionState: SealedSessionState;
+    /** Liveness of the channel to the enclave (always ok on a development
+     *  instance); 'approval-required' while the wallet is asked again. */
+    sessionState: SessionState;
     refreshMe: () => Promise<void>;
     signOut: () => void;
 }
+
+export type SessionState = ChannelState | 'approval-required';
 
 const SessionContext = createContext<SessionValue | null>(null);
 
@@ -85,8 +88,6 @@ const onPlatform = sealed || direct;
 
 type Phase = 'dev-pick' | 'connecting' | 'ready' | 'error';
 
-const OK: SealedSessionState = { status: 'ok' };
-
 function describe(e: unknown): string {
     const err = e as Error & { code?: string; detail?: string };
     if (err.code === 'cancelled') return 'Sign-in was cancelled.';
@@ -107,7 +108,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const [me, setMe] = useState<Me | null>(null);
     const [role, setRoleState] = useState(roleRef.current);
     const [attempt, setAttempt] = useState(0);
-    const [sessionState, setSessionState] = useState<SealedSessionState>(OK);
+    const [sessionState, setSessionState] = useState<SessionState>('ok');
     // The holder is being asked again (one tap in the wallet, or a new
     // sign-in): the gate shows over the console, which stays mounted.
     const [reapproving, setReapproving] = useState(false);
@@ -124,9 +125,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (!Frame) throw new Error('The Privasys sign-in client did not load. Reload the page.');
         const logoUrl = `${location.origin}/brand/privasys-logo.mini.svg`;
         const f = new Frame({
-            apiBase: authConfig.apiBase,
             authOrigin: authConfig.authOrigin,
-            rpId: authConfig.rpId,
             clientId: authConfig.clientId,
             appName: authConfig.appName,
             brokerUrl: authConfig.brokerUrl,
@@ -145,7 +144,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             ...(direct
                 ? { methods: ['social', 'wallet'] as const, audience: appAudience, ...(signInProviders.length ? { providers: signInProviders } : {}), pitch: { ...DIRECT_PITCH, logoUrl } }
                 : {
-                      sessionRelay: { appHost: authConfig.appHost },
+                      // The wallet approves the register within the sign-in itself.
+                      apps: [authConfig.appHost],
                       methods: ['wallet'] as const,
                       pitch: { ...PITCH, logoUrl }
                   })
@@ -164,38 +164,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         (async () => {
             try {
                 let t: Transport;
-                if (sealed) {
-                    const res = await frame().connect();
-                    if (!res.session) throw new Error('The secure session could not be established.');
-                    t = sealedTransport(res.session, () => roleRef.current);
-                    setSessionState(res.session.state);
-                } else if (direct) {
+                if (onPlatform) {
                     const f = frame();
                     await f.connect();
-                    // The token names this page's own host as its audience;
-                    // the runtime accepts it for this app alone.
-                    // The gate's frame is torn down once it has signed the person
-                    // in, and the client of this build does not re-mount the
-                    // session frame on its own: getSession() does (idempotent
-                    // once mounted), and the audience token is minted through it.
-                    const mint = async () => {
-                        await f.getSession();
-                        return f.getTokenForAudience(appAudience);
-                    };
-                    // The sign-in frame keeps one session per identity provider for
-                    // every app on this browser, so the session found may have been
-                    // opened by another app and carry no refresh token for this
-                    // one. Such a session is cleared and the person signs in here,
-                    // rather than being left with an error and no way out.
-                    try {
-                        await mint();
-                    } catch (e) {
-                        if (!/no refresh token/i.test(e instanceof Error ? e.message : String(e))) throw e;
-                        await f.clearSession();
-                        await f.connect({ container: gateRef.current ?? undefined });
-                        await mint();
-                    }
-                    t = bearerTransport(mint, () => roleRef.current);
+                    // A wallet session reaches the register sealed; a federated
+                    // one, on a direct name, directly with a token for this app,
+                    // which the runtime accepts for this app alone.
+                    const channel = await f.app(authConfig.appHost, {
+                        audience: appAudience,
+                        onApproval: () => setSessionState('approval-required')
+                    });
+                    t = channelTransport(channel, () => roleRef.current);
+                    setSessionState(channel.state);
                 } else {
                     t = devTransport(stored(TOKEN_KEY), () => roleRef.current);
                 }
@@ -219,17 +199,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         };
     }, [phase, attempt, frame, fetchMe]);
 
-    // The enclave needs the holder again (the app or platform changed, or
-    // the Privasys ID session ended): run the gate on the same frame. The
-    // session object, and so the transport, stays the same.
+    // The channel cannot continue (the Privasys ID session ended, or the
+    // enclave refused the stored approval): sign in again on the same frame
+    // when the session ended, then open the channel again, which asks the
+    // wallet for one tap when the app or platform changed. The channel
+    // object, and so the transport, stays the same.
     const recover = useCallback(async () => {
         if (recovering.current) return;
         recovering.current = true;
         setReapproving(true);
         try {
-            const res = await frame().connect({ container: gateRef.current ?? undefined });
-            if (!res.session) throw new Error('The secure session could not be established.');
-            setSessionState(res.session.state);
+            const f = frame();
+            if (!f.session) await f.connect({ container: gateRef.current ?? undefined });
+            const channel = await f.app(authConfig.appHost, {
+                audience: appAudience,
+                onApproval: () => setSessionState('approval-required')
+            });
+            setSessionState(channel.state);
             if (transport) setMe(await fetchMe(transport));
         } catch (e) {
             setError(describe(e));
@@ -240,14 +226,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
     }, [frame, transport, fetchMe]);
 
-    // Follow the sealed session's liveness.
+    // Follow the channel's liveness.
     useEffect(() => {
-        const session = transport?.session;
-        if (!session) return;
-        setSessionState(session.state);
-        return session.onState((s) => {
+        const channel = transport?.channel;
+        if (!channel) return;
+        setSessionState(channel.state);
+        return channel.onState((s) => {
             setSessionState(s);
-            if (s.status === 'reapproval-required' || s.status === 'signed-out') void recover();
+            if (s === 'signed-out') void recover();
         });
     }, [transport, recover]);
 
@@ -273,7 +259,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             return;
         }
         const f = frameRef.current;
-        (f ? f.clearSession() : Promise.resolve()).finally(() => location.reload());
+        (f ? f.signOut() : Promise.resolve()).finally(() => location.reload());
     }, []);
 
     const value = useMemo(

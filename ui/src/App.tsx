@@ -41,8 +41,8 @@ const VIEWS: [string, string][] = [
 ];
 
 const SESSION_NOTE: Record<string, string> = {
-    recovering: 'Reconnecting to the enclave…',
-    'reapproval-required': 'The register was updated. Approve it in your wallet to continue.',
+    reconnecting: 'Reconnecting to the enclave…',
+    'approval-required': 'Approve the register in your wallet to continue.',
     'signed-out': 'Your Privasys ID session ended. Sign in again to continue.'
 };
 
@@ -114,7 +114,7 @@ function Shell() {
                     {status.text}
                 </span>
                 <span className="foot">
-                    {SESSION_NOTE[sessionState.status] && <span className="error">{SESSION_NOTE[sessionState.status]}</span>}
+                    {SESSION_NOTE[sessionState] && <span className="error">{SESSION_NOTE[sessionState]}</span>}
                     <span>
                         {transport.kind === 'sealed'
                             ? 'Sealed to the enclave'

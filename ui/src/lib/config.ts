@@ -43,9 +43,7 @@ export const direct = runtime?.session === true && runtime?.direct === true;
 export const sealed = runtime?.session === true && !direct;
 
 export const authConfig = {
-    apiBase: onTest ? 'https://api-test.privasys.org' : 'https://api.privasys.org',
     authOrigin: 'https://privasys.id',
-    rpId: 'privasys.id',
     // The register's own client at the identity provider: the subject it
     // sees for a person is its own, shared with no other service.
     clientId: runtime?.clientId || 'register',

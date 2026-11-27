@@ -22,7 +22,7 @@ func TestTheVendoredClientCarriesWhatPagesCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, method := range []string{
-		"connect", "getSession", "getTokenForAudience", "clearSession", "cancel", "destroy",
+		"connect", "app", "token", "onSessionChange", "signOut", "cancel", "destroy",
 		"linkIdentity", // binds a wallet: POST /api/v1/me/wallets needs its id_token
 	} {
 		if !regexp.MustCompile(`\b` + method + `\(`).Match(client) {
