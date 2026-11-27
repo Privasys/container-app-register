@@ -4,9 +4,9 @@
 
 | | |
 |---|---|
-| Source | github.com/Privasys/auth, `sdk/`, SDK 0.18.0 (a local build ahead of its release: replace it with the tagged `sdk-v0.18.0` build before an image is released) |
+| Source | github.com/Privasys/identity-platform, `sdk/`, release `sdk-v1.0.0` (served at https://privasys.id/auth/v1/privasys-auth-client.iife.js) |
 | Build | `npm run build` in `sdk/`, output `dist/privasys-auth-client.iife.js` |
-| SHA-256 | `ce12cdf8d20257ac6dad677f05d70d10502a07d1bcddb20ba36f0712db202ca2` |
+| SHA-256 | `3c3d42bdea840e65480cbc9fb39800000b4de92dfa1250ed8c6bf6ecc8c1efba` |
 
 It is vendored rather than installed from a registry so the image carries one reviewed file instead of a package dependency. The client holds no keys: the session key lives in the Privasys ID iframe it opens, and the page exchanges plaintext with that iframe over `postMessage`.
 
