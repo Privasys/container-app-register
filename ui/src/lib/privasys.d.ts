@@ -65,8 +65,9 @@ export interface AuthFrame {
     /** The channel to the enclave at `host`: sealed for a wallet session
      *  (resumed from the session's approval, or after one tap in the wallet,
      *  while `onApproval` is called), direct with a token for `audience`
-     *  otherwise. The same host gives the same channel. */
-    app(host: string, opts?: { audience?: string; onApproval?: (reason: string | null) => void }): Promise<AppChannel>;
+     *  otherwise, or whatever the sign-in with `transport: 'direct'`. The
+     *  same host gives the same channel. */
+    app(host: string, opts?: { audience?: string; onApproval?: (reason: string | null) => void; transport?: 'direct' }): Promise<AppChannel>;
     /** Links a Privasys ID to a person signed in another way: opens the
      *  wallet in a modal and resolves with an ID token for the server to
      *  verify against this nonce. The current session stands. */

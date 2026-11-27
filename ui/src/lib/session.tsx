@@ -172,6 +172,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
                     // which the runtime accepts for this app alone.
                     const channel = await f.app(authConfig.appHost, {
                         audience: appAudience,
+                        // On a direct name the register takes direct calls only: a wallet
+                        // sign-in there stays on HTTPS with a token for this app too.
+                        ...(direct ? { transport: 'direct' as const } : {}),
                         onApproval: () => setSessionState('approval-required')
                     });
                     t = channelTransport(channel, () => roleRef.current);
@@ -213,6 +216,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             if (!f.session) await f.connect({ container: gateRef.current ?? undefined });
             const channel = await f.app(authConfig.appHost, {
                 audience: appAudience,
+                // On a direct name the register takes direct calls only: a wallet
+                // sign-in there stays on HTTPS with a token for this app too.
+                ...(direct ? { transport: 'direct' as const } : {}),
                 onApproval: () => setSessionState('approval-required')
             });
             setSessionState(channel.state);
