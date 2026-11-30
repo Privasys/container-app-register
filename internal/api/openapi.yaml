@@ -93,7 +93,7 @@ paths:
       tags: [Membership]
       summary: Who the caller is here, including a caller who holds no role yet
       responses:
-        "200": { description: "status is member, no_role or refused. A member's affiliations and current appointments (class, key, role, and the values of the appointment's keys) are listed." }
+        "200": { description: "status is member, no_role or refused. A member's affiliations and current appointments are listed. work_api is 1 when the paged work APIs and version-checked automatic workflows are available." }
 
   /api/v1/members:
     get:
@@ -373,6 +373,10 @@ paths:
         - { name: class, in: query, required: true, schema: { type: string } }
         - { name: status, in: query, schema: { type: string } }
         - { name: q, in: query, description: Natural-key prefix, schema: { type: string } }
+        - { name: paged, in: query, description: Include the total in the caller's scope, schema: { type: boolean } }
+        - { name: text, in: query, description: Case-insensitive key prefix or projected name fragment, schema: { type: string } }
+        - { name: text_column, in: query, description: Projected columns to search, schema: { type: array, items: { type: string } } }
+        - { name: link, in: query, description: "Readable linked projections in alias:field:class order", schema: { type: array, items: { type: string } } }
         - { name: order, in: query, schema: { type: string } }
         - { name: desc, in: query, schema: { type: boolean } }
         - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 500 } }
@@ -426,13 +430,26 @@ paths:
       responses:
         "200": { description: Proposed, and decided under policy when the workflow permits it }
         "403": { description: The acting role may not propose this }
+        "409": { description: The record has changed since the expected version }
 
   /api/v1/tasks:
     get:
       tags: [Workflows]
-      summary: List proposals
+      summary: List proposals in the caller's scope
+      description: With paged=true the response includes total and, when another page is available, next_offset. State and workflow parameters can be repeated.
       parameters:
-        - { name: state, in: query, schema: { type: string } }
+        - { name: paged, in: query, schema: { type: boolean } }
+        - { name: state, in: query, schema: { type: array, items: { type: string } } }
+        - { name: workflow, in: query, schema: { type: array, items: { type: string } } }
+        - { name: order, in: query, schema: { type: string, enum: [received, updated] } }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: search_field, in: query, schema: { type: array, items: { type: string } } }
+        - { name: related_class, in: query, description: Return readable projections from the related record, schema: { type: string } }
+        - { name: related_field, in: query, description: Proposal field holding the related record ID (otherwise use its target), schema: { type: string } }
+        - { name: link, in: query, description: "Readable linked projections in alias:field:class order", schema: { type: array, items: { type: string } } }
+        - { name: mine, in: query, schema: { type: boolean } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 500 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 } }
       responses:
         "200": { description: OK }
 
@@ -448,6 +465,36 @@ paths:
         own answer. Counts only.
       responses:
         "200": { description: "{roles: [{role, waiting, review, records}], counterparty}" }
+
+  /api/v1/drafts:
+    get:
+      tags: [Workflows]
+      summary: List drafts in the caller's draft owner scope
+      parameters:
+        - { name: paged, in: query, schema: { type: boolean } }
+        - { name: workflow, in: query, description: Required for paged results, schema: { type: string } }
+        - { name: include_payload, in: query, schema: { type: boolean } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 100 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200": { description: Paged requests return drafts and total }
+    post:
+      tags: [Workflows]
+      summary: Start a draft or reopen the proposal it replaces
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workflow]
+              properties:
+                workflow: { type: string }
+                title: { type: string }
+                payload: { type: object }
+                resubmission_of: { type: string, description: ID of the caller's returned proposal }
+      responses:
+        "200": { description: The draft in the caller's owner scope }
 
   /api/v1/tasks/{id}:
     get:
@@ -514,15 +561,19 @@ paths:
         - { name: class, in: query, schema: { type: string } }
         - { name: object_id, in: query, schema: { type: string } }
         - { name: author, in: query, schema: { type: string } }
-        - { name: role, in: query, schema: { type: string } }
-        - { name: kind, in: query, schema: { type: string } }
+        - { name: paged, in: query, schema: { type: boolean } }
+        - { name: role, in: query, schema: { type: array, items: { type: string } } }
+        - { name: kind, in: query, schema: { type: array, items: { type: string } } }
+        - { name: at, in: query, description: Inclusive upper sequence for the snapshot, schema: { type: integer } }
+        - { name: before, in: query, description: Exclusive sequence from next_before, schema: { type: integer } }
+        - { name: summary, in: query, description: Include counts by UTC day, schema: { type: boolean } }
         - { name: ref_type, in: query, schema: { type: string } }
         - { name: target, in: query, schema: { type: string } }
         - { name: from, in: query, schema: { type: integer } }
         - { name: to, in: query, schema: { type: integer } }
         - { name: limit, in: query, schema: { type: integer } }
       responses:
-        "200": { description: OK }
+        "200": { description: Paged results include at and total. next_before is present when another page exists. }
 
   /api/v1/log/{txid}:
     get:
@@ -836,6 +887,7 @@ components:
       type: object
       properties:
         object_id: { type: string, description: Required for every action except create }
+        expected_version: { type: integer, description: Match the reviewed record version for an automatically decided change. An identical retry returns the earlier outcome. }
         payload: { type: object }
         evidence:
           type: object

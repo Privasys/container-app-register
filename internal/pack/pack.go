@@ -242,7 +242,7 @@ type Effect struct {
 	Match map[string]any `json:"match,omitempty"`
 	// Set is applied to the matched link record.
 	Set map[string]any `json:"set,omitempty"`
-	// Optional suppresses the error when close_link matches nothing.
+	// Optional skips close_link if absent and create_object if the natural key already exists.
 	Optional bool `json:"optional,omitempty"`
 }
 

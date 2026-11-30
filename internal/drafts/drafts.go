@@ -49,12 +49,13 @@ type Draft struct {
 	Evidence map[string]string `json:"evidence,omitempty"`
 	// Scheme is the version of the pack the draft was written against, so
 	// a draft from an earlier version can be carried over or flagged.
-	Scheme    string `json:"scheme"`
-	CreatedBy string `json:"created_by"`
-	CreatedAt int64  `json:"created_at"`
-	UpdatedBy string `json:"updated_by"`
-	UpdatedAt int64  `json:"updated_at"`
-	Revision  int    `json:"revision"`
+	Scheme         string `json:"scheme"`
+	CreatedBy      string `json:"created_by"`
+	CreatedAt      int64  `json:"created_at"`
+	UpdatedBy      string `json:"updated_by"`
+	UpdatedAt      int64  `json:"updated_at"`
+	Revision       int    `json:"revision"`
+	ResubmissionOf string `json:"resubmission_of,omitempty"`
 }
 
 // Store keeps drafts in a directory, one file per draft, under a directory
@@ -131,18 +132,34 @@ func (s *Store) write(path string, d *Draft) error {
 
 // Create starts a draft.
 func (s *Store) Create(tenant, owner, author, workflow, title, scheme string, payload map[string]any) (*Draft, error) {
+	return s.CreateFrom(tenant, owner, author, workflow, title, scheme, payload, nil, "")
+}
+
+// CreateFrom keeps one replacement draft per returned proposal and owner.
+func (s *Store) CreateFrom(tenant, owner, author, workflow, title, scheme string, payload map[string]any, evidence map[string]string, returned string) (*Draft, error) {
 	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
-		return nil, err
+	if returned == "" {
+		if _, err := rand.Read(raw); err != nil {
+			return nil, err
+		}
+	} else {
+		sum := sha256.Sum256([]byte(tenant + "\x00" + owner + "\x00" + returned))
+		copy(raw, sum[:16])
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	at := s.now().Unix()
 	d := &Draft{
-		ID: hex.EncodeToString(raw), Owner: owner, Workflow: workflow, Title: title, Payload: payload, Scheme: scheme,
-		CreatedBy: author, CreatedAt: at, UpdatedBy: author, UpdatedAt: at, Revision: 1,
+		ID: hex.EncodeToString(raw), Owner: owner, Workflow: workflow, Title: title, Payload: payload, Evidence: evidence, Scheme: scheme,
+		CreatedBy: author, CreatedAt: at, UpdatedBy: author, UpdatedAt: at, Revision: 1, ResubmissionOf: returned,
 	}
 	path, _ := s.path(tenant, owner, d.ID)
+	if returned != "" {
+		prior, err := s.read(path)
+		if !errors.Is(err, ErrNotFound) {
+			return prior, err
+		}
+	}
 	return d, s.write(path, d)
 }
 
@@ -199,6 +216,20 @@ func (s *Store) Delete(tenant, owner, id string) error {
 
 // List returns an owner's drafts without their payloads, newest first.
 func (s *Store) List(tenant, owner string) ([]*Draft, error) {
+	return s.list(tenant, owner, "", false)
+}
+
+func (s *Store) ListPage(tenant, owner, workflow string, includePayload bool, offset, limit int) ([]*Draft, int, error) {
+	list, err := s.list(tenant, owner, workflow, includePayload)
+	if err != nil {
+		return nil, 0, err
+	}
+	start := min(max(0, offset), len(list))
+	end := min(start+min(max(1, limit), 100), len(list))
+	return list[start:end], len(list), nil
+}
+
+func (s *Store) list(tenant, owner, workflow string, includePayload bool) ([]*Draft, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entries, err := os.ReadDir(s.ownerDir(tenant, owner))
@@ -217,9 +248,19 @@ func (s *Store) List(tenant, owner string) ([]*Draft, error) {
 		if err != nil {
 			continue
 		}
-		d.Payload = nil
+		if workflow != "" && d.Workflow != workflow {
+			continue
+		}
+		if !includePayload {
+			d.Payload = nil
+		}
 		out = append(out, d)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].UpdatedAt != out[j].UpdatedAt {
+			return out[i].UpdatedAt > out[j].UpdatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out, nil
 }

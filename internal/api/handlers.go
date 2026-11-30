@@ -293,7 +293,7 @@ func (s *Server) status(req *request) (any, error) {
 func (s *Server) me(req *request) (any, error) {
 	pk := req.reg.Pack()
 	out := map[string]any{
-		"sub": req.id.Sub, "display": req.id.Display, "tenant": req.tenant,
+		"sub": req.id.Sub, "display": req.id.Display, "tenant": req.tenant, "work_api": 1,
 		"register": map[string]any{
 			"name": req.reg.Options().Name, "pack": pk.Name, "title": pk.Title,
 		},
@@ -652,11 +652,26 @@ func (s *Server) listRecords(req *request) (any, error) {
 		Class:  q.Get("class"),
 		Status: q.Get("status"),
 		Search: q.Get("q"),
+		Text:   q.Get("text"), TextColumns: q["text_column"],
 		Order:  q.Get("order"),
 		Desc:   boolParam(req.r, "desc"),
 		Limit:  intParam(req.r, "limit", 50),
 		Offset: intParam(req.r, "offset", 0),
 		Match:  matchParams(q),
+	}
+	if boolParam(req.r, "paged") {
+		links, err := register.ParseProjectionLinks(q["link"])
+		if err != nil {
+			return nil, err
+		}
+		records, total, err := req.reg.ListObjectsWithCount(req.p, filter)
+		if err != nil {
+			return nil, err
+		}
+		if err := req.reg.LinkObjectSummaries(req.p, records, links); err != nil {
+			return nil, err
+		}
+		return map[string]any{"records": records, "count": len(records), "total": total}, nil
 	}
 	records, err := req.reg.ListObjects(req.p, filter)
 	if err != nil {
@@ -700,7 +715,19 @@ func (s *Server) recordHistory(req *request) (any, error) {
 // -- workflows -------------------------------------------------------------
 
 func (s *Server) listTasks(req *request) (any, error) {
-	tasks, err := req.reg.Tasks(req.p, req.r.URL.Query().Get("state"), intParam(req.r, "limit", 50))
+	q := req.r.URL.Query()
+	if boolParam(req.r, "paged") {
+		links, err := register.ParseProjectionLinks(q["link"])
+		if err != nil {
+			return nil, err
+		}
+		return req.reg.ListTaskPage(req.p, register.TaskFilter{
+			Links: links, States: q["state"], Workflows: q["workflow"], Search: q.Get("search"), SearchFields: q["search_field"],
+			Order: q.Get("order"), RelatedClass: q.Get("related_class"), RelatedField: q.Get("related_field"),
+			Mine: boolParam(req.r, "mine"), Limit: intParam(req.r, "limit", 50), Offset: intParam(req.r, "offset", 0),
+		})
+	}
+	tasks, err := req.reg.Tasks(req.p, q.Get("state"), intParam(req.r, "limit", 50))
 	if err != nil {
 		return nil, err
 	}
@@ -768,17 +795,32 @@ func (s *Server) withdraw(req *request) (any, error) {
 
 func (s *Server) log_(req *request) (any, error) {
 	q := req.r.URL.Query()
-	entries, err := req.reg.Log(req.p, register.LogFilter{
+	filter := register.LogFilter{
 		Class: q.Get("class"), ObjectID: q.Get("object_id"),
 		Author: q.Get("author"), Role: q.Get("role"), Kind: q.Get("kind"),
 		RefType: q.Get("ref_type"), Target: q.Get("target"),
 		From: int64Param(req.r, "from"), To: int64Param(req.r, "to"),
 		Limit: intParam(req.r, "limit", 50), Offset: intParam(req.r, "offset", 0),
-	})
+	}
+	if boolParam(req.r, "paged") {
+		filter.Roles, filter.Kinds = q["role"], q["kind"]
+		filter.Role, filter.Kind = "", ""
+		filter.At = uint64(max(0, int64Param(req.r, "at")))
+		filter.Before = uint64(max(0, int64Param(req.r, "before")))
+		page, err := req.reg.ListLogPage(req.p, filter, boolParam(req.r, "summary"))
+		if err != nil {
+			return nil, err
+		}
+		actors, err := req.reg.Actors(req.p, page.Transactions)
+		return struct {
+			register.LogPage
+			Actors map[string]*register.Actor `json:"actors,omitempty"`
+		}{page, actors}, err
+	}
+	entries, err := req.reg.Log(req.p, filter)
 	if err != nil {
 		return nil, err
 	}
-	// Who made each change, for a role that sees actors.
 	actors, err := req.reg.Actors(req.p, entries)
 	if err != nil {
 		return nil, err

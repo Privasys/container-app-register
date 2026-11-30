@@ -4,9 +4,13 @@
 package register
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,7 +30,8 @@ import (
 type ProposeRequest struct {
 	// ObjectID is the record the proposal is about. Required for every
 	// action except create.
-	ObjectID string `json:"object_id,omitempty"`
+	ObjectID        string  `json:"object_id,omitempty"`
+	ExpectedVersion *uint64 `json:"expected_version,omitempty"`
 	// Payload is the proposed record body, or the workflow's declared
 	// input for actions that do not carry a whole record.
 	Payload map[string]any `json:"payload,omitempty"`
@@ -62,6 +67,10 @@ type Outcome struct {
 	ObjectID string `json:"object_id,omitempty"`
 }
 
+const versionRef = "reviewed-version:"
+
+var ErrStaleRecord = errors.New("these details have changed; review the current record before trying again")
+
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Propose starts a workflow. When the workflow permits automatic
@@ -81,6 +90,11 @@ func (r *Register) Propose(p *auth.Principal, workflowName string, req ProposeRe
 		return nil, fmt.Errorf("%s is not a proposing role for %s", p.Acting, workflowName)
 	}
 	class := r.pk.Class(wf.Class)
+	for _, ref := range req.Refs {
+		if strings.HasPrefix(ref.Target, versionRef) {
+			return nil, fmt.Errorf("the register records the reviewed version")
+		}
+	}
 
 	if err := validateEvidence(wf, req.Evidence); err != nil {
 		return nil, err
@@ -118,7 +132,25 @@ func (r *Register) Propose(p *auth.Principal, workflowName string, req ProposeRe
 	}
 
 	var out *Outcome
-	err := r.st.Do(func(tx *store.Tx) error {
+	var repeat bool
+	taskID, err := NewTaskID()
+	if err != nil {
+		return nil, err
+	}
+	if req.ExpectedVersion != nil {
+		if req.ObjectID == "" || !wf.AutoApprove || wf.Counterparty != nil || len(r.proposalPII(wf, class)) > 0 {
+			return nil, fmt.Errorf("expected_version requires an automatically decided change without sealed fields")
+		}
+		body, err := canon.Marshal([]any{p.Tenant, p.Sub, p.Acting, workflowName, req})
+		if err != nil {
+			return nil, err
+		}
+		mac := hmac.New(sha256.New, r.mat.Master[:])
+		mac.Write([]byte("register/versioned-proposal/v1"))
+		mac.Write(body)
+		taskID = "task-" + idAlphabet.EncodeToString(mac.Sum(nil)[:16])
+	}
+	err = r.st.Do(func(tx *store.Tx) error {
 		if req.ObjectID != "" {
 			row, err := r.objectRow(tx, p.Tenant, req.ObjectID)
 			if err != nil {
@@ -129,6 +161,35 @@ func (r *Register) Propose(p *auth.Principal, workflowName string, req ProposeRe
 			}
 			if err := r.checkScope(tx, p, class, req.ObjectID); err != nil {
 				return err
+			}
+			if req.ExpectedVersion != nil {
+				prior, err := tx.QueryOne("SELECT * FROM tasks WHERE id = " + store.Lit(taskID))
+				if err != nil {
+					return err
+				}
+				if prior != nil && prior.Str("state") == model.TaskApproved {
+					repeat = true
+					out, err = r.priorOutcome(tx, p, taskID)
+					return err
+				}
+				if row.Uint("head_version") != *req.ExpectedVersion {
+					return ErrStaleRecord
+				}
+				if prior != nil {
+					if prior.Str("state") != model.TaskAwaitingReview {
+						return fmt.Errorf("this proposal is not awaiting an automatic decision")
+					}
+					task, err := r.taskByID(tx, taskID)
+					if err != nil {
+						return err
+					}
+					applied, decided, err := r.decide(tx, policyPrincipal(p.Tenant), wf, task, automaticDecision())
+					if err != nil {
+						return err
+					}
+					out = &Outcome{Task: decided, Transaction: applied, Applied: applied, ObjectID: decided.ObjectID}
+					return nil
+				}
 			}
 		} else if req.Payload != nil {
 			// A record proposed by a role limited to its organisation's
@@ -143,18 +204,18 @@ func (r *Register) Propose(p *auth.Principal, workflowName string, req ProposeRe
 		}
 
 		if r.pk.StepUpPropose(wf.Name) {
-			if err := r.stepUp(tx, p, "propose", map[string]any{
+			binding := map[string]any{
 				"workflow": wf.Name, "object_id": req.ObjectID, "payload": req.Payload, "evidence": req.Evidence,
 				"message": req.Message, "body": req.Body, "refs": req.Refs,
-			}, "Propose: "+displayName(wf)); err != nil {
+			}
+			if req.ExpectedVersion != nil {
+				binding["expected_version"] = *req.ExpectedVersion
+			}
+			if err := r.stepUp(tx, p, "propose", binding, "Propose: "+displayName(wf)); err != nil {
 				return err
 			}
 		}
 
-		taskID, err := NewTaskID()
-		if err != nil {
-			return err
-		}
 		at := r.now()
 		ctx := r.templateContext(tx, p, taskID, req.ObjectID, req.Payload)
 		blockers, reject, err := r.evaluateConditions(tx, wf, ctx)
@@ -213,6 +274,9 @@ func (r *Register) Propose(p *auth.Principal, workflowName string, req ProposeRe
 		if req.ObjectID != "" {
 			env.ObjectIDs = []string{req.ObjectID}
 		}
+		if req.ExpectedVersion != nil {
+			env.Refs = append(env.Refs, model.Ref{Type: model.RefRelates, Target: versionRef + strconv.FormatUint(*req.ExpectedVersion, 10)})
+		}
 		proposal, err := r.commit(tx, env, ops)
 		if err != nil {
 			return err
@@ -226,10 +290,7 @@ func (r *Register) Propose(p *auth.Principal, workflowName string, req ProposeRe
 		out = &Outcome{Task: task, Transaction: proposal, ObjectID: req.ObjectID}
 
 		if state == model.TaskAwaitingReview && wf.AutoApprove && len(blockers) == 0 {
-			applied, decided, err := r.decide(tx, policyPrincipal(p.Tenant), wf, task, Decision{
-				Approve: true,
-				Reason:  "approved under policy: every condition held",
-			})
+			applied, decided, err := r.decide(tx, policyPrincipal(p.Tenant), wf, task, automaticDecision())
 			if err != nil {
 				return err
 			}
@@ -242,11 +303,38 @@ func (r *Register) Propose(p *auth.Principal, workflowName string, req ProposeRe
 	if err != nil {
 		return nil, err
 	}
-	r.emit(out.Task, pack.EventProposed, out.Transaction, "")
+	if repeat {
+		return out, nil
+	}
+	if out.Transaction != out.Applied {
+		r.emit(out.Task, pack.EventProposed, out.Transaction, "")
+	}
 	if out.Applied != nil {
 		r.emit(out.Task, pack.EventApproved, out.Applied, "")
 	}
 	return out, nil
+}
+
+func automaticDecision() Decision {
+	return Decision{Approve: true, Reason: "approved under policy: every condition held"}
+}
+
+func (r *Register) priorOutcome(tx *store.Tx, p *auth.Principal, taskID string) (*Outcome, error) {
+	task, err := r.taskByIDAs(tx, p, taskID)
+	if err != nil {
+		return nil, err
+	}
+	proposal, err := r.transactionByID(tx, task.TxID)
+	if err != nil {
+		return nil, err
+	}
+	row, err := tx.QueryOne("SELECT t.* FROM transactions t JOIN tx_refs r ON r.txid = t.txid WHERE t.tenant = " +
+		store.Lit(p.Tenant) + " AND r.ref_type = 'approves' AND r.target = " + store.Lit(taskID))
+	if err != nil || row == nil {
+		return nil, fmt.Errorf("could not read the prior decision for %s", taskID)
+	}
+	applied, err := decodeTransaction(row)
+	return &Outcome{Task: task, Transaction: proposal, Applied: applied, ObjectID: task.ObjectID}, err
 }
 
 // Accept records the second party's answer on a two-party workflow.
@@ -547,6 +635,11 @@ func (r *Register) decide(tx *store.Tx, p *auth.Principal, wf *pack.Workflow, ta
 		return txn, updated, err
 	}
 
+	if wf.AutoApprove && wf.Counterparty == nil && task.ObjectID != "" {
+		if err := r.checkReviewedVersion(tx, task); err != nil {
+			return nil, nil, err
+		}
+	}
 	blockers, reject, err := r.evaluateConditions(tx, wf, ctx)
 	if err != nil {
 		return nil, nil, err
@@ -611,6 +704,26 @@ func (r *Register) decide(tx *store.Tx, p *auth.Principal, wf *pack.Workflow, ta
 	return txn, updated, err
 }
 
+func (r *Register) checkReviewedVersion(tx *store.Tx, task *model.Task) error {
+	row, err := tx.QueryOne("SELECT target FROM tx_refs WHERE txid = " + store.Lit(task.TxID) +
+		" AND ref_type = 'relates' AND target LIKE " + store.Lit(versionRef+"%"))
+	if err != nil || row == nil {
+		return err
+	}
+	expected, err := strconv.ParseUint(strings.TrimPrefix(row.Str("target"), versionRef), 10, 64)
+	if err != nil {
+		return err
+	}
+	head, err := r.objectRow(tx, task.Tenant, task.ObjectID)
+	if err != nil {
+		return err
+	}
+	if head.Uint("head_version") != expected {
+		return ErrStaleRecord
+	}
+	return nil
+}
+
 // effectOps turns a workflow's declared effects into a write set.
 func (r *Register) effectOps(tx *store.Tx, w *writeCtx, wf *pack.Workflow, task *model.Task, ctx *tmplContext) ([]model.WriteOp, string, error) {
 	effects := wf.Effects
@@ -657,6 +770,20 @@ func (r *Register) effectOps(tx *store.Tx, w *writeCtx, wf *pack.Workflow, task 
 		case pack.EffectCreate, pack.EffectOpenLink:
 			target := r.pk.Class(e.Class)
 			payload := renderMap(e.Payload, ctx)
+			if e.Optional && e.Type == pack.EffectCreate && target.NaturalKey != "" {
+				key := unwrap(payload[target.NaturalKey])
+				row, err := tx.QueryOne("SELECT id, erased FROM objects WHERE tenant = " + store.Lit(w.tenant) +
+					" AND class = " + store.Lit(target.Name) + " AND natural_key = " + store.Lit(key))
+				if err != nil {
+					return nil, "", err
+				}
+				if row != nil {
+					if row.Bool("erased") {
+						return nil, "", fmt.Errorf("the related %s has already been erased", target.Name)
+					}
+					continue
+				}
+			}
 			var created string
 			created, next, err = r.createOps(tx, w, target, payload, e.Status)
 			if err == nil {
@@ -774,6 +901,7 @@ func (r *Register) templateContext(tx *store.Tx, p *auth.Principal, taskID, obje
 	}}
 	for k, v := range payload {
 		ctx.values["payload."+k] = v
+		ctx.values["value."+k] = unwrap(v)
 	}
 	if objectID != "" {
 		if row, err := tx.QueryOne("SELECT natural_key, class, status FROM `objects` WHERE id = " + store.Lit(objectID)); err == nil && row != nil {
