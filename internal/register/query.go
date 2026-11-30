@@ -388,11 +388,34 @@ type HistoryEntry struct {
 	// ProposerActor is who proposed what the change approved, for a role
 	// that sees actors: the person who filed, beside the one who decided.
 	ProposerActor *Actor `json:"proposer_actor,omitempty"`
+	OlderVersion  uint64 `json:"older_version,omitempty"`
+}
+
+type HistoryFilter struct {
+	Before  uint64
+	Version uint64
+	Limit   int
+}
+
+type HistoryPage struct {
+	History    []HistoryEntry `json:"history"`
+	Count      int            `json:"count"`
+	NextBefore uint64         `json:"next_before,omitempty"`
 }
 
 // History returns a record's whole timeline, newest first.
 func (r *Register) History(p *auth.Principal, objectID string) ([]HistoryEntry, error) {
-	var out []HistoryEntry
+	page, err := r.history(p, objectID, nil)
+	return page.History, err
+}
+
+// PagedHistory reads a bounded range or one selected version.
+func (r *Register) PagedHistory(p *auth.Principal, objectID string, filter HistoryFilter) (HistoryPage, error) {
+	return r.history(p, objectID, &filter)
+}
+
+func (r *Register) history(p *auth.Principal, objectID string, filter *HistoryFilter) (HistoryPage, error) {
+	var out HistoryPage
 	err := r.st.Do(func(tx *store.Tx) error {
 		row, err := r.objectRow(tx, p.Tenant, objectID)
 		if err != nil {
@@ -405,14 +428,43 @@ func (r *Register) History(p *auth.Principal, objectID string) ([]HistoryEntry, 
 		if err := r.checkScope(tx, p, class, objectID); err != nil {
 			return err
 		}
-		versions, err := tx.Query("SELECT * FROM `record_versions` WHERE object_id = " +
-			store.Lit(objectID) + " ORDER BY version DESC")
+		where := "object_id = " + store.Lit(objectID)
+		limit := ""
+		size := 0
+		if filter != nil {
+			out.History = []HistoryEntry{}
+			size = min(clampLimit(filter.Limit), 100)
+			switch {
+			case filter.Version != 0:
+				where += " AND version <= " + store.Lit(filter.Version)
+				size = 1
+			case filter.Before != 0:
+				where += " AND version < " + store.Lit(filter.Before)
+			}
+			// One predecessor supplies the last visible diff.
+			limit = fmt.Sprintf(" LIMIT %d", size+1)
+		}
+		versions, err := tx.Query("SELECT * FROM `record_versions` WHERE " + where + " ORDER BY version DESC" + limit)
 		if err != nil {
 			return err
 		}
+		if filter != nil && filter.Version != 0 && (len(versions) == 0 || versions[0].Uint("version") != filter.Version) {
+			return nil
+		}
 		var previous *model.RecordVersion
-		entries := make([]HistoryEntry, 0, len(versions))
-		for i := len(versions) - 1; i >= 0; i-- {
+		last := len(versions) - 1
+		if size > 0 && len(versions) > size {
+			previous, err = r.readVersion(tx, p, class, versions[last])
+			if err != nil {
+				return err
+			}
+			last--
+			if filter.Version == 0 {
+				out.NextBefore = versions[last].Uint("version")
+			}
+		}
+		entries := make([]HistoryEntry, 0, last+1)
+		for i := last; i >= 0; i-- {
 			v, err := r.readVersion(tx, p, class, versions[i])
 			if err != nil {
 				return err
@@ -420,6 +472,9 @@ func (r *Register) History(p *auth.Principal, objectID string) ([]HistoryEntry, 
 			entry := HistoryEntry{Version: v}
 			if previous != nil {
 				entry.Diff = diffPayloads(previous, v)
+				if filter != nil {
+					entry.OlderVersion = previous.Version
+				}
 			}
 			if txn, err := r.transactionByID(tx, v.TxID); err == nil && txn != nil {
 				entry.Transaction = txn
@@ -453,8 +508,9 @@ func (r *Register) History(p *auth.Principal, objectID string) ([]HistoryEntry, 
 			}
 		}
 		for i := len(entries) - 1; i >= 0; i-- {
-			out = append(out, entries[i])
+			out.History = append(out.History, entries[i])
 		}
+		out.Count = len(out.History)
 		return nil
 	})
 	return out, err

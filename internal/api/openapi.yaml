@@ -93,7 +93,7 @@ paths:
       tags: [Membership]
       summary: Who the caller is here, including a caller who holds no role yet
       responses:
-        "200": { description: "status is member, no_role or refused. A member's affiliations and current appointments are listed. work_api is 1 when the paged work APIs and version-checked automatic workflows are available." }
+        "200": { description: "status is member, no_role or refused. A member's affiliations and current appointments are listed. work_api is 1 when the paged work APIs and version-checked automatic workflows are available. history_api is 1 when records support paged history. private_record_search lists the classes the acting role may search." }
 
   /api/v1/members:
     get:
@@ -385,6 +385,28 @@ paths:
         "200": { description: OK }
         "403": { description: The acting role may not read this class }
 
+  /api/v1/records/search:
+    post:
+      tags: [Records]
+      summary: Find records by an encrypted text field declared searchable by the pack
+      description: Matches case-insensitive fragments within the acting role's record scope. The response contains ordinary record summaries and the configured field as private_match. Each request checks a bounded batch, so a page may be empty while next_after is present. Repeat with the same filter and the returned cursor to continue.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [class, text]
+              properties:
+                class: { type: string }
+                text: { type: string, minLength: 2, maxLength: 200 }
+                status: { type: string }
+                after: { type: string }
+                limit: { type: integer, minimum: 1, maximum: 50, default: 50 }
+      responses:
+        "200": { description: "records and optional next_after" }
+        "403": { description: The acting role is not cleared to search this class }
+
   /api/v1/records/{id}:
     get:
       tags: [Records]
@@ -413,8 +435,12 @@ paths:
       summary: A record's timeline, with the transaction behind each version (writes the reader may not read summarised; actor for roles with history_actors)
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: paged, in: query, description: Request a bounded newest-first page, schema: { type: boolean } }
+        - { name: limit, in: query, description: Page size when paging, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: before, in: query, description: Continue strictly before this version, schema: { type: integer, minimum: 1 } }
+        - { name: version, in: query, description: Return only this version and its diff. Mutually exclusive with before., schema: { type: integer, minimum: 1 } }
       responses:
-        "200": { description: OK }
+        "200": { description: "history and count. When paging, next_before resumes the next page and each entry can include older_version. With no paging parameters, returns the full history." }
 
   /api/v1/workflows/{name}/propose:
     post:

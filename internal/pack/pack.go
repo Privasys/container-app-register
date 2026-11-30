@@ -102,6 +102,8 @@ type Class struct {
 	// record its own key, which is what makes per-person crypto-erasure
 	// a single key deletion.
 	Encryption string `json:"encryption,omitempty"`
+	// PrivateSearch opts one encrypted text property into scoped search.
+	PrivateSearch string `json:"-"`
 	// Schema is the JSON Schema records of this class are validated
 	// against. Its x-register annotations decide which properties are
 	// personal data and which project into the query table.
@@ -368,6 +370,15 @@ func (p *Pack) validate() error {
 		}
 		if c.Encryption == EncNone && len(compiled.PIIFields()) > 0 {
 			return fmt.Errorf("pack: class %q marks personal data but declares no encryption scope", c.Name)
+		}
+		for name, prop := range compiled.Properties {
+			if prop.Register == nil || !prop.Register.PrivateSearch {
+				continue
+			}
+			if c.PrivateSearch != "" || prop.Type != "string" || !prop.Register.PII || prop.Register.Public {
+				return fmt.Errorf("pack: class %q may allow private search on only one encrypted text property", c.Name)
+			}
+			c.PrivateSearch = name
 		}
 		for _, proj := range compiled.Projections() {
 			if !nameRe.MatchString(proj.Column) {

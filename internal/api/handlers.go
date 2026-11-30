@@ -294,6 +294,7 @@ func (s *Server) me(req *request) (any, error) {
 	pk := req.reg.Pack()
 	out := map[string]any{
 		"sub": req.id.Sub, "display": req.id.Display, "tenant": req.tenant, "work_api": 1,
+		"history_api": 1,
 		"register": map[string]any{
 			"name": req.reg.Options().Name, "pack": pk.Name, "title": pk.Title,
 		},
@@ -321,6 +322,7 @@ func (s *Server) me(req *request) (any, error) {
 	out["status"] = "member"
 	out["principal"] = req.p
 	out["permissions"] = req.p.Permissions()
+	out["private_record_search"] = req.reg.PrivateSearchClasses(req.p)
 	// The external sources this person may bring records in from, so a
 	// screen can offer the action; the register checks it again on use.
 	imports := []string{}
@@ -696,6 +698,14 @@ func (s *Server) getRecord(req *request) (any, error) {
 	return req.reg.GetObject(req.p, req.r.PathValue("id"))
 }
 
+func (s *Server) searchPrivateRecords(req *request) (any, error) {
+	var filter register.PrivateSearchFilter
+	if err := decode(req.r, &filter); err != nil {
+		return nil, err
+	}
+	return req.reg.SearchPrivate(req.r.Context(), req.p, filter)
+}
+
 func (s *Server) getRecordVersion(req *request) (any, error) {
 	version, err := strconv.ParseUint(req.r.PathValue("version"), 10, 64)
 	if err != nil {
@@ -705,6 +715,26 @@ func (s *Server) getRecordVersion(req *request) (any, error) {
 }
 
 func (s *Server) recordHistory(req *request) (any, error) {
+	q := req.r.URL.Query()
+	if boolParam(req.r, "paged") || q.Has("before") || q.Has("version") {
+		filter := register.HistoryFilter{Limit: intParam(req.r, "limit", 25)}
+		if q.Has("before") && q.Has("version") {
+			return nil, fmt.Errorf("choose either before or version")
+		}
+		for _, param := range []struct {
+			name string
+			to   *uint64
+		}{{"before", &filter.Before}, {"version", &filter.Version}} {
+			if q.Has(param.name) {
+				value, err := strconv.ParseUint(q.Get(param.name), 10, 64)
+				if err != nil || value == 0 {
+					return nil, fmt.Errorf("%s must be a positive whole number", param.name)
+				}
+				*param.to = value
+			}
+		}
+		return req.reg.PagedHistory(req.p, req.r.PathValue("id"), filter)
+	}
 	entries, err := req.reg.History(req.p, req.r.PathValue("id"))
 	if err != nil {
 		return nil, err
