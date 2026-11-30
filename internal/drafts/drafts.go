@@ -219,14 +219,8 @@ func (s *Store) List(tenant, owner string) ([]*Draft, error) {
 	return s.list(tenant, owner, "", false)
 }
 
-func (s *Store) ListPage(tenant, owner, workflow string, includePayload bool, offset, limit int) ([]*Draft, int, error) {
-	list, err := s.list(tenant, owner, workflow, includePayload)
-	if err != nil {
-		return nil, 0, err
-	}
-	start := min(max(0, offset), len(list))
-	end := min(start+min(max(1, limit), 100), len(list))
-	return list[start:end], len(list), nil
+func (s *Store) ListForWorkflow(tenant, owner, workflow string, includePayload bool) ([]*Draft, error) {
+	return s.list(tenant, owner, workflow, includePayload)
 }
 
 func (s *Store) list(tenant, owner, workflow string, includePayload bool) ([]*Draft, error) {

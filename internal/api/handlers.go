@@ -293,7 +293,7 @@ func (s *Server) status(req *request) (any, error) {
 func (s *Server) me(req *request) (any, error) {
 	pk := req.reg.Pack()
 	out := map[string]any{
-		"sub": req.id.Sub, "display": req.id.Display, "tenant": req.tenant, "work_api": 1,
+		"sub": req.id.Sub, "display": req.id.Display, "tenant": req.tenant, "work_api": 2,
 		"history_api": 1,
 		"register": map[string]any{
 			"name": req.reg.Options().Name, "pack": pk.Name, "title": pk.Title,
@@ -746,6 +746,9 @@ func (s *Server) recordHistory(req *request) (any, error) {
 
 func (s *Server) listTasks(req *request) (any, error) {
 	q := req.r.URL.Query()
+	if boolParam(req.r, "resumable") {
+		return req.reg.ListFilingWork(req.p, q["workflow"], boolParam(req.r, "include_waiting"), intParam(req.r, "offset", 0), intParam(req.r, "limit", 50))
+	}
 	if boolParam(req.r, "paged") {
 		links, err := register.ParseProjectionLinks(q["link"])
 		if err != nil {
@@ -771,6 +774,9 @@ func (s *Server) myWorkCounts(req *request) (any, error) {
 }
 
 func (s *Server) getTask(req *request) (any, error) {
+	if boolParam(req.r, "resumable") {
+		return req.reg.ResumableTask(req.p, req.r.PathValue("id"))
+	}
 	return req.reg.Task(req.p, req.r.PathValue("id"))
 }
 

@@ -90,27 +90,54 @@ func (s *Server) listDrafts(req *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if boolParam(req.r, "paged") {
-		workflow := req.r.URL.Query().Get("workflow")
+	paged := boolParam(req.r, "paged")
+	workflow := ""
+	if paged {
+		workflow = req.r.URL.Query().Get("workflow")
 		if workflow == "" {
 			return nil, errors.New("a workflow is required for draft paging")
 		}
 		if err := mayDraft(req, workflow); err != nil {
 			return nil, err
 		}
-		list, total, err := store.ListPage(req.p.Tenant, owner, workflow, boolParam(req.r, "include_payload"),
-			intParam(req.r, "offset", 0), intParam(req.r, "limit", 50))
-		return map[string]any{"drafts": list, "count": len(list), "total": total}, err
 	}
-	list, err := store.List(req.p.Tenant, owner)
+	list, err := store.ListForWorkflow(req.p.Tenant, owner, workflow, paged && boolParam(req.r, "include_payload"))
 	if err != nil {
 		return nil, err
 	}
-	shown, err := withNames(req, list...)
+	visible := list[:0]
+	for _, d := range list {
+		err := mayResumeDraft(req, d)
+		if errors.Is(err, register.ErrUnavailableReturn) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		visible = append(visible, d)
+	}
+	if paged {
+		start := min(max(0, intParam(req.r, "offset", 0)), len(visible))
+		end := min(start+min(max(1, intParam(req.r, "limit", 50)), 100), len(visible))
+		shown, err := withNames(req, visible[start:end]...)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"drafts": shown, "count": len(shown), "total": len(visible)}, nil
+	}
+	shown, err := withNames(req, visible...)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"drafts": shown}, nil
+}
+
+func mayResumeDraft(req *request, d *drafts.Draft) error {
+	if d.ResubmissionOf == "" {
+		return nil
+	}
+	_, err := req.reg.ResumableTask(req.p, d.ResubmissionOf)
+	return err
 }
 
 func (s *Server) createDraft(req *request) (any, error) {
@@ -139,9 +166,12 @@ func (s *Server) createDraft(req *request) (any, error) {
 	}
 	var evidence map[string]string
 	if in.ResubmissionOf != "" {
-		task, err := req.reg.Task(req.p, in.ResubmissionOf)
-		if err != nil || task.ProposerSub != req.p.Sub || task.State != model.TaskReturned || task.Workflow != in.Workflow {
-			return nil, errors.New("only the proposer can open a replacement draft for a returned proposal")
+		task, err := req.reg.ResumableTask(req.p, in.ResubmissionOf)
+		if err != nil {
+			return nil, err
+		}
+		if task.Workflow != in.Workflow {
+			return nil, register.ErrUnavailableReturn
 		}
 		in.Payload = task.Payload
 		evidence = make(map[string]string, len(task.Evidence))
@@ -176,6 +206,9 @@ func (s *Server) getDraft(req *request) (any, error) {
 	if err != nil {
 		return nil, draftError(err)
 	}
+	if err := mayResumeDraft(req, d); err != nil {
+		return nil, err
+	}
 	shown, err := withNames(req, d)
 	if err != nil {
 		return nil, err
@@ -208,6 +241,9 @@ func (s *Server) saveDraft(req *request) (any, error) {
 	if err := mayDraft(req, current.Workflow); err != nil {
 		return nil, err
 	}
+	if err := mayResumeDraft(req, current); err != nil {
+		return nil, err
+	}
 	if in.Payload == nil {
 		in.Payload = map[string]any{}
 	}
@@ -225,6 +261,13 @@ func (s *Server) deleteDraft(req *request) (any, error) {
 	}
 	owner, err := draftOwner(req)
 	if err != nil {
+		return nil, err
+	}
+	d, err := store.Get(req.p.Tenant, owner, req.r.PathValue("id"))
+	if err != nil {
+		return nil, draftError(err)
+	}
+	if err := mayResumeDraft(req, d); err != nil {
 		return nil, err
 	}
 	if err := store.Delete(req.p.Tenant, owner, req.r.PathValue("id")); err != nil {
@@ -275,7 +318,7 @@ func (s *Server) submitDraft(req *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := store.Delete(req.p.Tenant, owner, d.ID); err != nil {
+	if err := store.Delete(req.p.Tenant, owner, d.ID); err != nil && !errors.Is(err, drafts.ErrNotFound) {
 		return nil, err
 	}
 	return out, nil

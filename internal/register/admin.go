@@ -580,6 +580,10 @@ func (r *Register) Task(p *auth.Principal, id string) (*model.Task, error) {
 			return fmt.Errorf("no proposal %s", id)
 		}
 		wf := r.pk.Workflow(task.Workflow)
+		if task.ProposerSub != p.Sub && task.Counterparty != p.Sub && !p.Can(auth.PermExplorer) &&
+			(wf == nil || !p.CanOn(auth.PermApprove, wf.Name) || !containsString(wf.ApproveRoles, p.Acting)) {
+			return fmt.Errorf("no proposal %s", id)
+		}
 		if wf != nil {
 			ctx := r.templateContext(tx, p, task.ID, task.ObjectID, task.Payload)
 			blockers, reject, err := r.evaluateConditions(tx, wf, ctx)

@@ -564,6 +564,8 @@ func classify(err error) (int, string) {
 	}
 	text := err.Error()
 	switch {
+	case errors.Is(err, register.ErrUnavailableReturn):
+		return http.StatusNotFound, ""
 	case errors.Is(err, register.ErrInvite):
 		return http.StatusGone, ""
 	case errors.Is(err, register.ErrWalletNotBound):

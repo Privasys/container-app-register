@@ -93,7 +93,7 @@ paths:
       tags: [Membership]
       summary: Who the caller is here, including a caller who holds no role yet
       responses:
-        "200": { description: "status is member, no_role or refused. A member's affiliations and current appointments are listed. work_api is 1 when the paged work APIs and version-checked automatic workflows are available. history_api is 1 when records support paged history. private_record_search lists the classes the acting role may search." }
+        "200": { description: "status is member, no_role or refused. A member's affiliations and current appointments (class, key, role, and the values of the appointment's keys) are listed. work_api is 1 when the paged work APIs and version-checked automatic workflows are available; 2 adds resumable filings. history_api is 1 when records support paged history. private_record_search lists the classes the acting role may search." }
 
   /api/v1/members:
     get:
@@ -462,9 +462,11 @@ paths:
     get:
       tags: [Workflows]
       summary: List proposals in the caller's scope
-      description: With paged=true the response includes total and, when another page is available, next_offset. State and workflow parameters can be repeated.
+      description: With paged=true the response includes total and, when another page is available, next_offset. State and workflow parameters can be repeated. With resumable=true, workflow, offset and limit apply to filings the caller can resume, ordered oldest return first.
       parameters:
         - { name: paged, in: query, schema: { type: boolean } }
+        - { name: resumable, in: query, description: List unresolved returns in the caller's filing scope, schema: { type: boolean } }
+        - { name: include_waiting, in: query, description: With resumable also include pending work in the same filing scope, schema: { type: boolean } }
         - { name: state, in: query, schema: { type: array, items: { type: string } } }
         - { name: workflow, in: query, schema: { type: array, items: { type: string } } }
         - { name: order, in: query, schema: { type: string, enum: [received, updated] } }
@@ -518,7 +520,7 @@ paths:
                 workflow: { type: string }
                 title: { type: string }
                 payload: { type: object }
-                resubmission_of: { type: string, description: ID of the caller's returned proposal }
+                resubmission_of: { type: string, description: ID of a returned proposal the caller can resume }
       responses:
         "200": { description: The draft in the caller's owner scope }
 
@@ -528,8 +530,10 @@ paths:
       summary: One proposal, with any conditions currently blocking it
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: resumable, in: query, description: Require this filing to be currently resumable by the caller, schema: { type: boolean } }
       responses:
         "200": { description: OK }
+        "404": { description: The proposal is unavailable to the caller }
 
   /api/v1/tasks/{id}/accept:
     post:
