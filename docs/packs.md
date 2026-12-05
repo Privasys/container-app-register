@@ -121,6 +121,18 @@ that is `pii`, because a natural key is an index term.
 | `input` | A schema for proposals that carry something other than a whole record. Without it, `create`, `update` and `correct` validate the payload against the class schema at proposal time. |
 | `message` | The commit-summary template. Required: a workflow that cannot say what it did has no business committing. |
 
+### Work waiting for each role
+
+`GET /api/v1/me/work-counts` tells a person who holds several roles how much waits under each before they switch: `{"roles": [{"role", "waiting", "review", "records"}], "counterparty"}`, computed for each held role as if acting in it. `review` counts the proposals awaiting a decision in the workflows the role decides (less the person's own where the workflow asks for `independence`). `records` counts what the pack names as that role's work, within its scope:
+
+```json
+"work_counts": [
+  { "role": "council_member", "name": "party_tasks", "class": "party_task", "match": { "state": "open" } }
+]
+```
+
+`status` and `match` (projected properties) filter as on a list; a role that does not read the class counts none; each count stops at 1000. `waiting` is their sum. `counterparty` counts proposals waiting on the person's own answer, whatever role they act in. Counts only: nothing about the items.
+
 ### Conditions
 
 ```json

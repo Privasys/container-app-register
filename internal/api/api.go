@@ -210,6 +210,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/me/wallets/nonce", s.wrap(s.walletNonce))
 	mux.HandleFunc("POST /api/v1/me/wallets", s.wrap(s.bindWallet))
 	mux.HandleFunc("GET /api/v1/me/wallets", s.wrap(s.myWallets))
+	mux.HandleFunc("GET /api/v1/me/work-counts", s.wrap(s.myWorkCounts))
 	mux.HandleFunc("DELETE /api/v1/me/wallets/{wallet}", s.wrap(s.removeMyWallet))
 	mux.HandleFunc("GET /api/v1/wallet-bindings", s.wrap(s.listWalletBindings))
 	mux.HandleFunc("DELETE /api/v1/wallet-bindings/{member}/{wallet}", s.wrap(s.removeWallet))
