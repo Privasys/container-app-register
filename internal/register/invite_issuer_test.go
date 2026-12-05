@@ -143,3 +143,46 @@ func TestEachPartySeesTheInvitationsItIssued(t *testing.T) {
 		}
 	}
 }
+
+// Who issued an invitation is named to the issuing party, a colleague who
+// did not issue it included, and to cleared oversight; not to anyone else.
+func TestAnInvitationNamesWhoIssuedIt(t *testing.T) {
+	h := newHarnessWith(t, t.TempDir(), carPackWithOverseers(t))
+	recordOrganisations(t, h, "ORG-NORTH")
+	join(t, h, "operator-1", "sub-north-1", register.InviteRequest{Role: "police", Organisation: "ORG-NORTH"})
+	join(t, h, "sub-north-1", "sub-north-2", register.InviteRequest{Organisation: "ORG-NORTH"})
+	h.tick()
+	if _, err := h.reg.SetOrganisationAdmin(h.principal("sub-north-1", "police"), "ORG-NORTH", "sub-north-2", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.reg.SeeIdentity("sub-north-1", "", "North One"); err != nil {
+		t.Fatal(err)
+	}
+	h.tick()
+	inv, _, err := h.reg.Invite(h.principal("sub-north-1", "police"), register.InviteRequest{Organisation: "ORG-NORTH"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := func(who string, as ...string) string {
+		t.Helper()
+		got, err := h.reg.Invites(h.principal(who, as...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, listed := range got {
+			if listed.ID == inv.ID {
+				return listed.CreatedByDisplay
+			}
+		}
+		return "(not listed)"
+	}
+	if got := named("sub-north-2", "police"); got != "North One" {
+		t.Errorf("a fellow administrator sees the issuer as %q", got)
+	}
+	if got := named("overseer-2", "overseer_pii"); got != "North One" {
+		t.Errorf("cleared oversight sees the issuer as %q", got)
+	}
+	if got := named("overseer-1", "overseer"); got != "" {
+		t.Errorf("oversight without clearance sees the issuer as %q", got)
+	}
+}

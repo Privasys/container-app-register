@@ -286,7 +286,10 @@ oversight only.
 Each invitation carries `issued_under` (the role, or `system`), its
 `organisation` and `organisation_admin`, and while it is open the
 `organisation_roles` the organisation holds, which joining gives; a used
-one carries `used_by_display`, the recorded name of who used it.
+one carries `used_by_display`, the recorded name of who used it. To the
+issuing party, and to oversight cleared for personal data, each also
+carries `created_by_display`, the recorded name of who issued it: a member
+of an office who wants a colleague invited sees whom to ask.
 `GET /api/v1/organisations/{key}/members` carries each person's recorded
 name as `display`.
 

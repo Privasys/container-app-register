@@ -61,3 +61,54 @@ func TestADraftIsWrittenOverTimeAndSubmittedOnce(t *testing.T) {
 		t.Errorf("a clerk drafted for a workflow they may not propose: %d %v", status, fmt.Sprint(out))
 	}
 }
+
+// Colleagues share their organisation's drafts, and see who started each
+// and who last saved it, by name.
+func TestADraftNamesWhoStartedAndLastSavedIt(t *testing.T) {
+	ts, srv, reg := newTestServer(t)
+	srv.TrustSession = true
+	store, err := drafts.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Drafts = store
+	for _, sub := range []string{"sub-clerk-1", "sub-clerk-2"} {
+		if _, err := reg.BootstrapMember(sub, "clerk"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := reg.SeeIdentity("sub-clerk-1", "", "Ana Quayle"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.SeeIdentity("sub-clerk-2", "", "Rhys Kermode"); err != nil {
+		t.Fatal(err)
+	}
+	srv.Ready(reg, auth.DevVerifier{})
+
+	// Without an organisation a draft is its author's own; the names are
+	// served to them as to colleagues.
+	status, out := call(t, ts, http.MethodPost, "/api/v1/drafts", "sub-clerk-1", `{"workflow":"register_owner","payload":{}}`)
+	if status != http.StatusOK {
+		t.Fatalf("create: %d %v", status, out)
+	}
+	id := out["draft"].(map[string]any)["id"].(string)
+	status, out = call(t, ts, http.MethodGet, "/api/v1/drafts", "sub-clerk-1", "")
+	listed := out["drafts"].([]any)
+	if status != http.StatusOK || len(listed) != 1 {
+		t.Fatalf("list: %d %v", status, out)
+	}
+	d := listed[0].(map[string]any)
+	if d["created_by_display"] != "Ana Quayle" || d["updated_by_display"] != "Ana Quayle" || d["updated_by"] != "sub-clerk-1" {
+		t.Errorf("the draft is listed as %v", d)
+	}
+	status, out = call(t, ts, http.MethodGet, "/api/v1/drafts/"+id, "sub-clerk-1", "")
+	if d := out["draft"].(map[string]any); status != http.StatusOK || d["updated_by_display"] != "Ana Quayle" || d["workflow"] != "register_owner" {
+		t.Errorf("the draft reads as %d %v", status, out)
+	}
+
+	// Someone else's drafts are not listed to them, names included.
+	status, out = call(t, ts, http.MethodGet, "/api/v1/drafts", "sub-clerk-2", "")
+	if status != http.StatusOK || len(out["drafts"].([]any)) != 0 {
+		t.Errorf("another clerk lists %d %v", status, out)
+	}
+}
