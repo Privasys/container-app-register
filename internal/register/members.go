@@ -80,7 +80,18 @@ type Invite struct {
 	// CreatedByDisplay is the recorded name of the person who issued it,
 	// shown under the rule for UsedByDisplay.
 	CreatedByDisplay string `json:"created_by_display,omitempty"`
+	// RevokedAt, RevokedBy and RevokedReason say when, by whom and why a
+	// withdrawn invitation was withdrawn; RevokedByDisplay names who, under
+	// the rule for UsedByDisplay. Absent for one withdrawn before they
+	// were kept.
+	RevokedAt        int64  `json:"revoked_at,omitempty"`
+	RevokedBy        string `json:"revoked_by,omitempty"`
+	RevokedReason    string `json:"revoked_reason,omitempty"`
+	RevokedByDisplay string `json:"revoked_by_display,omitempty"`
 }
+
+// MaxRevokeReason is the most a withdrawal's reason may say, in characters.
+const MaxRevokeReason = 255
 
 // InviteeShown is who an open emailed invitation is for, as listed: the
 // link's secret is never part of it.
@@ -760,6 +771,9 @@ func (r *Register) Invites(p *auth.Principal) ([]*Invite, error) {
 			if err := r.inviteAppointmentOf(tx, inv); err != nil {
 				return err
 			}
+			if err := r.inviteRevocationOf(tx, inv); err != nil {
+				return err
+			}
 			ours, err := r.issuedByParty(tx, p, row, inv)
 			if err != nil {
 				return err
@@ -778,6 +792,7 @@ func (r *Register) Invites(p *auth.Principal) ([]*Invite, error) {
 			if ours || p.PII {
 				inv.UsedByDisplay = names[inv.UsedBy]
 				inv.CreatedByDisplay = names[inv.CreatedBy]
+				inv.RevokedByDisplay = names[inv.RevokedBy]
 			} else {
 				inv.To = nil
 			}
@@ -792,8 +807,13 @@ func (r *Register) Invites(p *auth.Principal) ([]*Invite, error) {
 	return out, nil
 }
 
-// RevokeInvite withdraws an invitation nobody has used.
-func (r *Register) RevokeInvite(p *auth.Principal, id string) (*model.Transaction, error) {
+// RevokeInvite withdraws an invitation nobody has used, saying why when the
+// caller gives a reason. When, by whom and why are kept with the invitation.
+func (r *Register) RevokeInvite(p *auth.Principal, id, reason string) (*model.Transaction, error) {
+	reason = strings.TrimSpace(reason)
+	if len([]rune(reason)) > MaxRevokeReason {
+		return nil, fmt.Errorf("a reason for withdrawing is at most %d characters; it is kept for good, so leave personal details out of it", MaxRevokeReason)
+	}
 	var txn *model.Transaction
 	err := r.st.Do(func(tx *store.Tx) error {
 		row, err := tx.QueryOne("SELECT * FROM `invites` WHERE id = " + store.Lit(id) +
@@ -819,21 +839,51 @@ func (r *Register) RevokeInvite(p *auth.Principal, id string) (*model.Transactio
 		at := r.now()
 		env := model.Envelope{
 			Kind: model.KindInviteRevoke, Tenant: p.Tenant, Author: principalAuthor(p), Timestamp: at,
-			Message: clip(fmt.Sprintf("Withdraw the invitation for %s", orDefault(inv.Label, inv.Role)), model.MaxSummary),
+			Message: composeMessage(clip(fmt.Sprintf("Withdraw the invitation for %s", orDefault(inv.Label, inv.Role)), model.MaxSummary),
+				strings.TrimSpace(fmt.Sprintf("Invitation %s is withdrawn.\n%s", id, reason))),
+			Refs: []model.Ref{{Type: model.RefRelates, Target: "invite:" + id}},
 		}
-		forget, scope, err := r.forgetRecipient(tx, id, at)
+		ops, scope, err := r.withdrawOps(tx, p, id, reason, at)
 		if err != nil {
 			return err
 		}
-		txn, err = r.commit(tx, env, append([]model.WriteOp{{
-			Table: "invites", Key: map[string]any{"id": id}, Values: map[string]any{"revoked": true},
-		}}, forget...))
+		txn, err = r.commit(tx, env, ops)
 		if err == nil && scope != "" {
 			r.ring.Forget(scope)
 		}
 		return err
 	})
 	return txn, err
+}
+
+// withdrawOps returns the writes that withdraw an open invitation: the
+// flag, when, by whom and why, and the destruction of its recipient, with
+// the key scope to forget once they commit.
+func (r *Register) withdrawOps(tx *store.Tx, p *auth.Principal, id, reason string, at int64) ([]model.WriteOp, string, error) {
+	forget, scope, err := r.forgetRecipient(tx, id, at)
+	if err != nil {
+		return nil, "", err
+	}
+	return append([]model.WriteOp{
+		{Table: "invites", Key: map[string]any{"id": id}, Values: map[string]any{"revoked": true}},
+		{Table: "invite_revocations", Key: map[string]any{"id": id}, Values: map[string]any{
+			"revoked_at": at, "revoked_by": p.Sub, "reason": reason, "txid": model.TxIDPlaceholder,
+		}},
+	}, forget...), scope, nil
+}
+
+// inviteRevocationOf fills when, by whom and why a withdrawn invitation was
+// withdrawn, when that was kept.
+func (r *Register) inviteRevocationOf(tx *store.Tx, inv *Invite) error {
+	if inv.Status != "revoked" {
+		return nil
+	}
+	row, err := tx.QueryOne("SELECT revoked_at, revoked_by, reason FROM `invite_revocations` WHERE id = " + store.Lit(inv.ID))
+	if err != nil || row == nil {
+		return err
+	}
+	inv.RevokedAt, inv.RevokedBy, inv.RevokedReason = row.Int("revoked_at"), row.Str("revoked_by"), row.Str("reason")
+	return nil
 }
 
 // openInvite finds a usable invitation and checks the secret against it.

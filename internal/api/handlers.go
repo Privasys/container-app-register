@@ -481,8 +481,20 @@ func (s *Server) InvitationEmail(reg *register.Register, inv *register.Invite, t
 	return out
 }
 
+// revokeInvite withdraws an invitation. Why may be said in the query, as
+// for the register's other withdrawals, or in a JSON body.
 func (s *Server) revokeInvite(req *request) (any, error) {
-	txn, err := req.reg.RevokeInvite(req.p, req.r.PathValue("id"))
+	reason := req.r.URL.Query().Get("reason")
+	if reason == "" && req.r.ContentLength != 0 {
+		var in struct {
+			Reason string `json:"reason"`
+		}
+		if err := decode(req.r, &in); err != nil {
+			return nil, err
+		}
+		reason = in.Reason
+	}
+	txn, err := req.reg.RevokeInvite(req.p, req.r.PathValue("id"), reason)
 	if err != nil {
 		return nil, err
 	}

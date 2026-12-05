@@ -292,9 +292,19 @@ paths:
   /api/v1/invites/{id}:
     delete:
       tags: [Membership]
-      summary: Withdraw an unused invitation
+      summary: Withdraw an unused invitation, optionally saying why
+      description: The reason may be given as the reason query parameter or as a JSON body {"reason"}. It is at most 255 characters and is kept for good, in the transaction and on the invitation, so it should hold no personal details. The invitation then lists revoked_at, revoked_by and revoked_reason, and revoked_by_display to the issuing party and cleared oversight.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: reason, in: query, required: false, schema: { type: string, maxLength: 255 } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 255 }
       responses:
         "200": { description: Withdrawn }
 

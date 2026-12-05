@@ -290,6 +290,14 @@ one carries `used_by_display`, the recorded name of who used it. To the
 issuing party, and to oversight cleared for personal data, each also
 carries `created_by_display`, the recorded name of who issued it: a member
 of an office who wants a colleague invited sees whom to ask.
+
+`DELETE /api/v1/invites/{id}` takes an optional `reason` (at most 255
+characters, in the query or a JSON body). A withdrawn invitation then
+carries `revoked_at`, `revoked_by` and `revoked_reason`, and
+`revoked_by_display` under the rule for `used_by_display`; the transaction
+carries the reason in its body and relates to `invite:<id>`. The reason is
+kept for good and cannot be erased: say why without naming anyone.
+Invitations withdrawn before these were kept carry none of them.
 `GET /api/v1/organisations/{key}/members` carries each person's recorded
 name as `display`.
 

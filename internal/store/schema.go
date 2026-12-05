@@ -331,6 +331,19 @@ var baseTables = []tableDDL{
 		)`,
 	},
 	{
+		// When, by whom and why an invitation was withdrawn. The reason is
+		// free text in a permanent ledger, so it is short and optional, and
+		// the page that asks for it asks for no personal data.
+		name: "invite_revocations",
+		ddl: `CREATE TABLE ` + "`invite_revocations`" + ` (
+			id VARCHAR(32) PRIMARY KEY,
+			revoked_at BIGINT NOT NULL,
+			revoked_by VARCHAR(256) NOT NULL,
+			reason VARCHAR(1024) NOT NULL,
+			txid CHAR(64) NOT NULL
+		)`,
+	},
+	{
 		// The appointment record an invitation binds its person to.
 		name: "invite_appointments",
 		ddl: `CREATE TABLE ` + "`invite_appointments`" + ` (
