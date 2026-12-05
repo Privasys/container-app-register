@@ -4,6 +4,7 @@
 package register_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,7 +41,7 @@ func TestAWithdrawalKeepsWhenWhoAndWhy(t *testing.T) {
 	if body := txn.Envelope.Body(); !strings.Contains(body, inv.ID) || !strings.Contains(body, "Sent to the wrong address.") {
 		t.Errorf("the transaction's body is %q", body)
 	}
-	if len(txn.Envelope.Refs) != 1 || txn.Envelope.Refs[0] != (model.Ref{Type: model.RefRelates, Target: "invite:" + inv.ID}) {
+	if !slices.Contains(txn.Envelope.Refs, model.Ref{Type: model.RefRelates, Target: "invite:" + inv.ID}) {
 		t.Errorf("the transaction relates to %v", txn.Envelope.Refs)
 	}
 

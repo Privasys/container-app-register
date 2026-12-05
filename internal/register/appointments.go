@@ -313,6 +313,7 @@ func (r *Register) bindAppointment(tx *store.Tx, tenant, sub string, inv *Invite
 			clip(fmt.Sprintf("%s takes %s %s as %s", clip(sub, 16), label, inv.Appointment, inv.Role), model.MaxSummary),
 			fmt.Sprintf("%s holds the role %q while %s %s is current.\nInvitation %s, issued by %s.",
 				sub, inv.Role, label, inv.Appointment, inv.ID, inv.CreatedBy)),
+		Refs: membershipRefs(inv),
 	}, ops)
 }
 

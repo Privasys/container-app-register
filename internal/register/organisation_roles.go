@@ -155,6 +155,7 @@ func (r *Register) WithdrawOrganisationRole(p *auth.Principal, organisation, rol
 		txn, err = r.commit(tx, model.Envelope{
 			Kind: model.KindMemberRevoke, Tenant: p.Tenant, Author: principalAuthor(p), Timestamp: at,
 			Message: composeMessage(clip(fmt.Sprintf("Withdraw %s from organisation %s", role, organisation), model.MaxSummary), reason),
+			Refs:    []model.Ref{organisationRef(organisation)},
 		}, []model.WriteOp{{
 			Table: "organisation_roles", Key: map[string]any{"tenant": p.Tenant, "organisation": organisation, "role": role}, Delete: true,
 		}})
@@ -199,6 +200,7 @@ func (r *Register) RemoveFromOrganisation(p *auth.Principal, organisation, sub, 
 		txn, err = r.commit(tx, model.Envelope{
 			Kind: model.KindMemberRevoke, Tenant: p.Tenant, Author: principalAuthor(p), Timestamp: at,
 			Message: composeMessage(clip(fmt.Sprintf("Remove %s from organisation %s", clip(sub, 16), organisation), model.MaxSummary), reason),
+			Refs:    []model.Ref{organisationRef(organisation)},
 		}, []model.WriteOp{{
 			Table: "affiliations", Key: map[string]any{"tenant": p.Tenant, "sub": sub, "organisation": organisation}, Delete: true,
 		}})

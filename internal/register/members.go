@@ -256,7 +256,7 @@ func (r *Register) BootstrapMember(sub, role string) (*model.Transaction, error)
 // grant writes one membership row, with whatever else the same action
 // changes (a redeemed invitation is spent in the same commit).
 func (r *Register) grant(tx *store.Tx, kind string, author model.Author, tenant, sub, role, reason string,
-	extra []model.WriteOp) (*model.Transaction, error) {
+	extra []model.WriteOp, refs ...model.Ref) (*model.Transaction, error) {
 	spec := r.pk.Model().Role(role)
 	if spec == nil {
 		return nil, fmt.Errorf("no such role %q", role)
@@ -294,8 +294,30 @@ func (r *Register) grant(tx *store.Tx, kind string, author model.Author, tenant,
 		Message: composeMessage(clip(fmt.Sprintf("Grant %s to %s", role, clip(sub, 16)), model.MaxSummary),
 			strings.TrimSpace(fmt.Sprintf("%s now holds the role %q (%s).\n%s",
 				sub, role, orDefault(spec.Title, role), reason))),
+		Refs: refs,
 	}
 	return r.commit(tx, env, ops)
+}
+
+// organisationRef relates a membership transaction to the organisation whose
+// membership it changes, so that an organisation's membership can be read
+// from the log by ref (GET /api/v1/log?ref_type=relates&target=...). It names
+// the organisation's key, never a person.
+func organisationRef(key string) model.Ref {
+	return model.Ref{Type: model.RefRelates, Target: "organisation:" + key}
+}
+
+// inviteRef relates a transaction to the invitation it is about.
+func inviteRef(id string) model.Ref { return model.Ref{Type: model.RefRelates, Target: "invite:" + id} }
+
+// membershipRefs relates a transaction to an invitation and, when it brings
+// its person into one, to the organisation.
+func membershipRefs(inv *Invite) []model.Ref {
+	refs := []model.Ref{inviteRef(inv.ID)}
+	if inv.Organisation != "" {
+		refs = append(refs, organisationRef(inv.Organisation))
+	}
+	return refs
 }
 
 // RevokeRole takes a role away from a subject.
@@ -670,6 +692,7 @@ func (r *Register) createInvite(tx *store.Tx, author model.Author, tenant, role,
 			})
 		}
 	}
+	env.Refs = membershipRefs(inv)
 	if appt != nil {
 		inv.AppointmentClass, inv.Appointment = appt.class, appt.key
 		ops = append(ops, model.WriteOp{
@@ -847,7 +870,7 @@ func (r *Register) RevokeInvite(p *auth.Principal, id, reason string) (*model.Tr
 			Kind: model.KindInviteRevoke, Tenant: p.Tenant, Author: principalAuthor(p), Timestamp: at,
 			Message: composeMessage(clip(fmt.Sprintf("Withdraw the invitation for %s", orDefault(inv.Label, inv.Role)), model.MaxSummary),
 				strings.TrimSpace(fmt.Sprintf("Invitation %s is withdrawn.\n%s", id, reason))),
-			Refs: []model.Ref{{Type: model.RefRelates, Target: "invite:" + id}},
+			Refs: membershipRefs(inv),
 		}
 		ops, scope, err := r.withdrawOps(tx, p, id, reason, at)
 		if err != nil {
@@ -1028,7 +1051,8 @@ func (r *Register) RedeemInvite(tenant, sub, id, secret string) (*Invite, *model
 		}
 		reason := fmt.Sprintf("Invitation %s, issued by %s.", inv.ID, inv.CreatedBy)
 		if kind == HeldByPerson {
-			txn, err = r.grant(tx, model.KindInviteRedeem, model.Author{Sub: sub, Role: "invitee"}, tenant, sub, inv.Role, reason, ops)
+			txn, err = r.grant(tx, model.KindInviteRedeem, model.Author{Sub: sub, Role: "invitee"}, tenant, sub, inv.Role, reason, ops,
+				membershipRefs(inv)...)
 		} else {
 			summary := fmt.Sprintf("%s joins organisation %s", clip(sub, 16), inv.Organisation)
 			if kind == HeldByOrganisation {
@@ -1037,6 +1061,7 @@ func (r *Register) RedeemInvite(tenant, sub, id, secret string) (*Invite, *model
 			txn, err = r.commit(tx, model.Envelope{
 				Kind: model.KindInviteRedeem, Tenant: tenant, Author: model.Author{Sub: sub, Role: "invitee"}, Timestamp: at,
 				Message: composeMessage(clip(summary, model.MaxSummary), reason),
+				Refs:    membershipRefs(inv),
 			}, ops)
 		}
 		if err == nil {
