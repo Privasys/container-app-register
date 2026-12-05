@@ -320,6 +320,14 @@ register, and changes none: oversight of who belongs where, as
 `invitations` is of who is being let in, and with the same rule on names.
 Anyone else is refused.
 
+With `"organisations": {"class": …, "member_emails": true}` the list also
+carries each person's `email`: the address their identity provider
+asserted at sign-in, from the profile the register already keeps sealed
+(nothing new is kept, and erasing the profile removes it here too). It is
+shown to the organisation's administrators and to a role with the
+`member_emails` permission, either cleared for personal data
+(`pii`). Off, which is the default, no list carries an email.
+
 An organisation's administrators, and the bare `members` permission, name
 and stand down its administrators (`POST /api/v1/organisations/{key}/admins`,
 `{"sub", "admin", "reason"}`). A firm whose administrators have all stopped

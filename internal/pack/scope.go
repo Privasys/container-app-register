@@ -15,6 +15,16 @@ import (
 // and scopes read them.
 type Organisations struct {
 	Class string `json:"class"`
+	// MemberEmails shows each joined person's email, from the profile
+	// their identity provider asserted, on the organisation's members
+	// list: to its administrators and to a role with member_emails, when
+	// cleared for personal data. Off, the list carries no email.
+	MemberEmails bool `json:"member_emails,omitempty"`
+}
+
+// ShowsMemberEmails says whether members lists may carry people's emails.
+func (p *Pack) ShowsMemberEmails() bool {
+	return p != nil && p.Organisations != nil && p.Organisations.MemberEmails
 }
 
 // Scope limits what a role sees and does in one class to the records of
