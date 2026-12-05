@@ -290,6 +290,16 @@ one carries `used_by_display`, the recorded name of who used it.
 `GET /api/v1/organisations/{key}/members` carries each person's recorded
 name as `display`.
 
+### Who sees an organisation's people
+
+`GET /api/v1/organisations/{key}/members` is open to every person of the
+organisation, administrator or not, to read: colleagues know who else is
+there and whom to ask. Naming an administrator and removing a person stay
+with the organisation's administrators and the bare `members` permission.
+A role with the `organisation_members` permission lists the people of every
+organisation of the register, and changes none: oversight of who belongs
+where, as `invitations` is of who is being let in. Anyone else is refused.
+
 ### How a role is held
 
 `held` says where a role comes from: `person` (the default), granted to

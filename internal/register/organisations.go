@@ -152,8 +152,10 @@ type OrganisationMember struct {
 	Display string `json:"display,omitempty"`
 }
 
-// OrganisationMembers lists the people of an organisation, for its own
-// administrators and for whoever manages the register's members.
+// OrganisationMembers lists the people of an organisation, to read: for its
+// own people, for whoever manages the register's members, and for a role
+// with the organisation_members permission. Changing them stays with
+// mayAdminister.
 func (r *Register) OrganisationMembers(p *auth.Principal, organisation string) ([]OrganisationMember, error) {
 	names, err := r.profileNames()
 	if err != nil {
@@ -161,7 +163,7 @@ func (r *Register) OrganisationMembers(p *auth.Principal, organisation string) (
 	}
 	var out []OrganisationMember
 	err = r.st.Do(func(tx *store.Tx) error {
-		if err := r.mayAdminister(tx, p, organisation); err != nil {
+		if err := r.mayReadMembers(tx, p, organisation); err != nil {
 			return err
 		}
 		affs, err := r.affiliatesIn(tx, p.Tenant, organisation)
@@ -178,6 +180,25 @@ func (r *Register) OrganisationMembers(p *auth.Principal, organisation string) (
 		return nil
 	})
 	return out, err
+}
+
+// mayReadMembers admits whoever may read an organisation's people: a person
+// who belongs to it, administrator or not, whoever manages the register's
+// members, and a role with the organisation_members permission. Reading is
+// narrower than administering, and grants nothing else.
+func (r *Register) mayReadMembers(tx *store.Tx, p *auth.Principal, organisation string) error {
+	if p.Can(auth.PermMembers) || p.Can(auth.PermOrganisationMembers) {
+		return nil
+	}
+	row, err := tx.QueryOne("SELECT sub FROM `affiliations` WHERE tenant = " + store.Lit(p.Tenant) +
+		" AND sub = " + store.Lit(p.Sub) + " AND organisation = " + store.Lit(organisation))
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		return fmt.Errorf("%s may not read the people of organisation %s: it is not theirs", p.Acting, organisation)
+	}
+	return nil
 }
 
 func (r *Register) mayAdminister(tx *store.Tx, p *auth.Principal, organisation string) error {

@@ -29,6 +29,10 @@ const (
 	// PermInvitations lists every invitation, whoever issued it, and
 	// withdraws none: oversight of who is being let in.
 	PermInvitations = "invitations"
+	// PermOrganisationMembers lists the people of every organisation, and
+	// changes none. A person reads their own organisation's people without
+	// it.
+	PermOrganisationMembers = "organisation_members"
 )
 
 // membersOn is the prefix of the members permission narrowed to a role.
