@@ -120,7 +120,7 @@ func TestEachPartySeesTheInvitationsItIssued(t *testing.T) {
 	// A fellow administrator sees and withdraws the organisation's own.
 	join(t, h, "sub-north-1", "sub-north-2", register.InviteRequest{Organisation: "ORG-NORTH"})
 	h.tick()
-	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-2", true); err != nil {
+	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-2", true, ""); err != nil {
 		t.Fatal(err)
 	}
 	fellow := h.principal("sub-north-2", "police")
@@ -152,7 +152,7 @@ func TestAnInvitationNamesWhoIssuedIt(t *testing.T) {
 	join(t, h, "operator-1", "sub-north-1", register.InviteRequest{Role: "police", Organisation: "ORG-NORTH"})
 	join(t, h, "sub-north-1", "sub-north-2", register.InviteRequest{Organisation: "ORG-NORTH"})
 	h.tick()
-	if _, err := h.reg.SetOrganisationAdmin(h.principal("sub-north-1", "police"), "ORG-NORTH", "sub-north-2", true); err != nil {
+	if _, err := h.reg.SetOrganisationAdmin(h.principal("sub-north-1", "police"), "ORG-NORTH", "sub-north-2", true, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.reg.SeeIdentity("sub-north-1", "", "North One"); err != nil {

@@ -219,15 +219,15 @@ func TestOrganisationAdministrators(t *testing.T) {
 	admin := h.principal("sub-north-1", "police")
 
 	h.tick()
-	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-1", false); err == nil {
+	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-1", false, ""); err == nil {
 		t.Error("the last administrator stepped down")
 	}
 	h.tick()
-	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-2", true); err != nil {
+	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-2", true, ""); err != nil {
 		t.Fatal(err)
 	}
 	h.tick()
-	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-1", false); err != nil {
+	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-1", false, ""); err != nil {
 		t.Errorf("with two administrators, one stepped down: %v", err)
 	}
 	// A former administrator still reads their organisation's people, as
@@ -236,7 +236,7 @@ func TestOrganisationAdministrators(t *testing.T) {
 		t.Errorf("a former administrator reading their organisation's people: %v", err)
 	}
 	h.tick()
-	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-1", true); err == nil {
+	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-1", true, ""); err == nil {
 		t.Error("a former administrator named themselves administrator again")
 	}
 	members, err := h.reg.OrganisationMembers(h.principal("sub-north-2", "police"), "ORG-NORTH")

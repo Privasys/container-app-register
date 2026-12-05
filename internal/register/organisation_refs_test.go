@@ -35,7 +35,7 @@ func TestMembershipChangesRelateToTheirOrganisation(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.tick()
-	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-2", true); err != nil {
+	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-2", true, ""); err != nil {
 		t.Fatal(err)
 	}
 	h.tick()
