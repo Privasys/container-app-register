@@ -348,6 +348,16 @@ about an invitation also relate to `invite:<id>`. The ref names the
 organisation's key, never a person; changes made before the refs were
 written carry none.
 
+`GET /api/v1/organisations/{key}/history?limit=&offset=` lays those
+changes out to read, newest first: `{"entries": [{"txid", "kind", "at",
+"summary", "author": {"sub", "role", "organisation"}, "actor", "invite"}]}`,
+with `actor` (name, email, organisation) for a role marked
+`history_actors`. The explorer and a role with `organisation_members` read
+any organisation's. Its own people read it as
+`"organisations": {"history": …}` says: `"admins"`, its administrators;
+`"members"`, all of them; absent, none of them. Another organisation's
+people never do.
+
 ### How a role is held
 
 `held` says where a role comes from: `person` (the default), granted to

@@ -20,6 +20,26 @@ type Organisations struct {
 	// list: to its administrators and to a role with member_emails, when
 	// cleared for personal data. Off, the list carries no email.
 	MemberEmails bool `json:"member_emails,omitempty"`
+	// History says which of an organisation's own people read its
+	// membership history: "members", "admins" (its administrators), or
+	// absent, none. The explorer and organisation_members read every
+	// organisation's.
+	History string `json:"history,omitempty"`
+}
+
+// Who of an organisation's own people read its membership history.
+const (
+	HistoryMembers = "members"
+	HistoryAdmins  = "admins"
+)
+
+// OrganisationHistoryReaders says which of an organisation's people read its
+// history: HistoryMembers, HistoryAdmins or "".
+func (p *Pack) OrganisationHistoryReaders() string {
+	if p == nil || p.Organisations == nil {
+		return ""
+	}
+	return p.Organisations.History
 }
 
 // ShowsMemberEmails says whether members lists may carry people's emails.
@@ -81,6 +101,11 @@ func (p *Pack) validateScopes() error {
 		}
 		if class.NaturalKey == "" {
 			return fmt.Errorf("organisations: class %s needs a natural key, which is an organisation's key", class.Name)
+		}
+		switch p.Organisations.History {
+		case "", HistoryMembers, HistoryAdmins:
+		default:
+			return fmt.Errorf("organisations: history is %q or %q, not %q", HistoryMembers, HistoryAdmins, p.Organisations.History)
 		}
 	}
 	for i, s := range p.Scopes {
