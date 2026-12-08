@@ -294,11 +294,20 @@ name as `display`.
 
 `GET /api/v1/organisations/{key}/members` is open to every person of the
 organisation, administrator or not, to read: colleagues know who else is
-there and whom to ask. Naming an administrator and removing a person stay
-with the organisation's administrators and the bare `members` permission.
-A role with the `organisation_members` permission lists the people of every
-organisation of the register, and changes none: oversight of who belongs
-where, as `invitations` is of who is being let in. Anyone else is refused.
+there and whom to ask. What each reader sees:
+
+| Reader | `roles` of each person | `display` |
+|---|---|---|
+| An administrator of the organisation, or the bare `members` permission | Every role the person holds in the register | Shown |
+| Another person of the organisation | Only the roles the organisation gives | Shown |
+| A role with `organisation_members` | Every role the person holds in the register | Only for a role with `pii: true` |
+
+Naming an administrator and removing a person stay with the
+organisation's administrators and the bare `members` permission. A role
+with `organisation_members` lists the people of every organisation of the
+register, and changes none: oversight of who belongs where, as
+`invitations` is of who is being let in, and with the same rule on names.
+Anyone else is refused.
 
 ### How a role is held
 
