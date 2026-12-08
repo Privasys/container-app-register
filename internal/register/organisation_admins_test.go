@@ -76,3 +76,32 @@ func TestTheOfficeNamesAnAdministratorOfAFirmItOversees(t *testing.T) {
 	_, err = h.reg.SetOrganisationAdmin(desk, "ORG-MIXED", "sub-mixed-2", true, "The administrator has left.")
 	refused(t, "the desk naming an administrator where it does not manage every role", err)
 }
+
+// The reason is one line of the transaction's body, and an organisation that
+// holds no role is no overseer's to name an administrator in.
+func TestNamingAnAdministratorSaysWhyInOneLine(t *testing.T) {
+	h := newHarnessWith(t, t.TempDir(), carPackWithAdminNaming(t))
+	recordOrganisations(t, h, "ORG-NORTH", "ORG-BARE")
+	join(t, h, "operator-1", "sub-north-1", register.InviteRequest{Role: "police", Organisation: "ORG-NORTH"})
+	join(t, h, "sub-north-1", "sub-north-2", register.InviteRequest{Organisation: "ORG-NORTH"})
+	join(t, h, "operator-1", "sub-bare-1", register.InviteRequest{Organisation: "ORG-BARE"})
+	join(t, h, "operator-1", "sub-bare-2", register.InviteRequest{Organisation: "ORG-BARE"})
+	desk := h.principal("desk-1", "police_desk")
+
+	h.tick()
+	txn, err := h.reg.SetOrganisationAdmin(desk, "ORG-NORTH", "sub-north-2", true, "Gone quiet.\nApproved by the registrar.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := txn.Envelope.Body(); body != "Gone quiet. Approved by the registrar." {
+		t.Errorf("the transaction's body is %q", body)
+	}
+	h.tick()
+	if _, err := h.reg.SetOrganisationAdmin(desk, "ORG-NORTH", "sub-north-1", true, "Gone\x1b[2J quiet."); err == nil {
+		t.Error("a reason with a control character was kept")
+	}
+
+	h.tick()
+	_, err = h.reg.SetOrganisationAdmin(desk, "ORG-BARE", "sub-bare-2", true, "The administrator has left.")
+	refused(t, "the desk naming an administrator in an organisation that holds no role", err)
+}

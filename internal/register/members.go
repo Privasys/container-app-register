@@ -91,6 +91,18 @@ type Invite struct {
 	RevokedByDisplay string `json:"revoked_by_display,omitempty"`
 }
 
+// oneLineReason makes a reason given for an act one line of the transaction's
+// body: line breaks and runs of spaces fold into one space, so it cannot add
+// lines that read as the register's own, and any other control character is
+// refused.
+func oneLineReason(reason string) (string, error) {
+	reason = strings.Join(strings.Fields(reason), " ")
+	if strings.IndexFunc(reason, unicode.IsControl) >= 0 {
+		return "", fmt.Errorf("a reason may not contain control characters")
+	}
+	return reason, nil
+}
+
 // MaxRevokeReason is the most a withdrawal's reason may say, in characters.
 const MaxRevokeReason = 255
 
@@ -843,17 +855,15 @@ func (r *Register) Invites(p *auth.Principal) ([]*Invite, error) {
 // RevokeInvite withdraws an invitation nobody has used, saying why when the
 // caller gives a reason. When, by whom and why are kept with the invitation.
 func (r *Register) RevokeInvite(p *auth.Principal, id, reason string) (*model.Transaction, error) {
-	// The reason is one line of the transaction's body: line breaks and runs
-	// of spaces fold into one space, so it cannot add lines of its own.
-	reason = strings.Join(strings.Fields(reason), " ")
-	if strings.IndexFunc(reason, unicode.IsControl) >= 0 {
-		return nil, fmt.Errorf("a reason for withdrawing may not contain control characters")
+	reason, err := oneLineReason(reason)
+	if err != nil {
+		return nil, err
 	}
 	if len([]rune(reason)) > MaxRevokeReason {
 		return nil, fmt.Errorf("a reason for withdrawing is at most %d characters; it is kept for good, so leave personal details out of it", MaxRevokeReason)
 	}
 	var txn *model.Transaction
-	err := r.st.Do(func(tx *store.Tx) error {
+	err = r.st.Do(func(tx *store.Tx) error {
 		row, err := tx.QueryOne("SELECT * FROM `invites` WHERE id = " + store.Lit(id) +
 			" AND tenant = " + store.Lit(p.Tenant))
 		if err != nil {

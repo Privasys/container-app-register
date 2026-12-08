@@ -104,7 +104,7 @@ func TestALongOrganisationKeyDoesNotStopItsMembership(t *testing.T) {
 	}
 	join(t, h, "sub-long-1", "sub-long-2", register.InviteRequest{Organisation: long})
 	h.tick()
-	if _, err := h.reg.SetOrganisationAdmin(h.principal("sub-long-1", "police"), long, "sub-long-2", true); err != nil {
+	if _, err := h.reg.SetOrganisationAdmin(h.principal("sub-long-1", "police"), long, "sub-long-2", true, ""); err != nil {
 		t.Errorf("naming an administrator: %v", err)
 	}
 	h.tick()

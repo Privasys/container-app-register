@@ -267,9 +267,12 @@ func (r *Register) mayAdminister(tx *store.Tx, p *auth.Principal, organisation s
 // role with organisation_admins that manages every role the organisation
 // holds, to name one (not to stand one down), saying why.
 func (r *Register) SetOrganisationAdmin(p *auth.Principal, organisation, sub string, admin bool, reason string) (*model.Transaction, error) {
-	reason = strings.TrimSpace(reason)
+	reason, err := oneLineReason(reason)
+	if err != nil {
+		return nil, err
+	}
 	var txn *model.Transaction
-	err := r.st.Do(func(tx *store.Tx) error {
+	err = r.st.Do(func(tx *store.Tx) error {
 		if err := r.mayAdminister(tx, p, organisation); err != nil {
 			overseen, oerr := r.namesAdministrators(tx, p, organisation)
 			if oerr != nil {
