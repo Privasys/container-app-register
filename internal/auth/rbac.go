@@ -37,6 +37,10 @@ const (
 	// of whose roles the caller manages, saying why: for a firm whose
 	// administrators have gone. It changes nothing else in the organisation.
 	PermOrganisationAdmins = "organisation_admins"
+	// PermMemberEmails reads the email of every organisation's joined
+	// people on its members list, where the pack shows them at all. An
+	// organisation's administrators read their own people's without it.
+	PermMemberEmails = "member_emails"
 )
 
 // membersOn is the prefix of the members permission narrowed to a role.
