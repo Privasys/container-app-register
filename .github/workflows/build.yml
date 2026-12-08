@@ -209,8 +209,24 @@ jobs:
   e2e:
     needs: test
     runs-on: ubuntu-latest
+    # Playwright's own image carries the browsers and every system package
+    # they need, so the job installs nothing from apt and downloads no
+    # browser. Its version must be the one e2e/package-lock.json pins: the
+    # first step below refuses the run when they differ.
+    container:
+      image: mcr.microsoft.com/playwright:v1.62.1-noble
+      options: --user 1001
     steps:
       - uses: actions/checkout@v6
+
+      - name: The image's Playwright is the one the suite pins
+        run: |
+          image=$(grep -o 'mcr.microsoft.com/playwright:v[0-9.]*' .github/workflows/build.yml | head -1 | sed 's/.*:v//')
+          pinned=$(node -p "require('./e2e/package-lock.json').packages['node_modules/@playwright/test'].version")
+          if [ "$image" != "$pinned" ]; then
+            echo "::error::The e2e job runs Playwright $image but e2e/package-lock.json pins $pinned: change the container image tag in build.yml to v$pinned."
+            exit 1
+          fi
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -231,9 +247,7 @@ jobs:
 
       - name: Install
         working-directory: e2e
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium firefox
+        run: npm ci
 
       - name: Type-check
         working-directory: e2e
