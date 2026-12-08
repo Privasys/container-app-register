@@ -231,6 +231,22 @@ func (r *Register) peopleView(tx *store.Tx, p *auth.Principal, organisation stri
 	return membersView{}, fmt.Errorf("%s may not read the people of organisation %s: it is not theirs", p.Acting, organisation)
 }
 
+// namesAdministrators says whether the caller may name an administrator of
+// an organisation it does not administer: it holds organisation_admins and
+// manages every role the organisation holds, the rule invitesNarrowed
+// applies to bringing people in. An organisation that holds no role is no
+// one's but its own and the register's members'.
+func (r *Register) namesAdministrators(tx *store.Tx, p *auth.Principal, organisation string) (bool, error) {
+	if !p.Can(auth.PermOrganisationAdmins) {
+		return false, nil
+	}
+	held, err := r.organisationRolesIn(tx, p.Tenant, organisation)
+	if err != nil || len(held) == 0 {
+		return false, err
+	}
+	return !slices.ContainsFunc(held, func(h string) bool { return !p.ManagesRole(h) }), nil
+}
+
 func (r *Register) mayAdminister(tx *store.Tx, p *auth.Principal, organisation string) error {
 	if p.Can(auth.PermMembers) {
 		return nil
@@ -246,12 +262,28 @@ func (r *Register) mayAdminister(tx *store.Tx, p *auth.Principal, organisation s
 }
 
 // SetOrganisationAdmin makes a person of the organisation an administrator
-// of it, or stops them being one. An organisation keeps at least one.
-func (r *Register) SetOrganisationAdmin(p *auth.Principal, organisation, sub string, admin bool) (*model.Transaction, error) {
+// of it, or stops them being one. An organisation keeps at least one. Its
+// administrators and whoever manages the register's members may; so may a
+// role with organisation_admins that manages every role the organisation
+// holds, to name one (not to stand one down), saying why.
+func (r *Register) SetOrganisationAdmin(p *auth.Principal, organisation, sub string, admin bool, reason string) (*model.Transaction, error) {
+	reason, err := oneLineReason(reason)
+	if err != nil {
+		return nil, err
+	}
 	var txn *model.Transaction
-	err := r.st.Do(func(tx *store.Tx) error {
+	err = r.st.Do(func(tx *store.Tx) error {
 		if err := r.mayAdminister(tx, p, organisation); err != nil {
-			return err
+			overseen, oerr := r.namesAdministrators(tx, p, organisation)
+			if oerr != nil {
+				return oerr
+			}
+			if !overseen || !admin {
+				return err
+			}
+			if reason == "" {
+				return fmt.Errorf("say why you name an administrator of organisation %s: it is not yours to administer", organisation)
+			}
 		}
 		affs, err := r.affiliatesIn(tx, p.Tenant, organisation)
 		if err != nil {
@@ -283,7 +315,7 @@ func (r *Register) SetOrganisationAdmin(p *auth.Principal, organisation, sub str
 		}
 		txn, err = r.commit(tx, model.Envelope{
 			Kind: model.KindAffiliationAdmin, Tenant: p.Tenant, Author: principalAuthor(p), Timestamp: at,
-			Message: clip(fmt.Sprintf("%s organisation %s", verb, organisation), model.MaxSummary),
+			Message: composeMessage(clip(fmt.Sprintf("%s organisation %s", verb, organisation), model.MaxSummary), reason),
 			Refs:    organisationRefs(organisation),
 		}, []model.WriteOp{{
 			Table: "affiliations", Key: map[string]any{"tenant": p.Tenant, "sub": sub, "organisation": organisation},

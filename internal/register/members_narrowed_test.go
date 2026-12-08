@@ -186,7 +186,7 @@ func TestAClerkSeesAndWithdrawsOnlyItsOwnRoles(t *testing.T) {
 	join(t, h, "operator-1", "sub-a", register.InviteRequest{Role: "police", Organisation: "ORG-A"})
 	_, err = h.reg.WithdrawOrganisationRole(clerk, "ORG-A", "police", "because")
 	refused(t, "withdrawing another role from an organisation", err)
-	_, err = h.reg.SetOrganisationAdmin(clerk, "ORG-A", "sub-a", false)
+	_, err = h.reg.SetOrganisationAdmin(clerk, "ORG-A", "sub-a", false, "")
 	refused(t, "administering an organisation", err)
 }
 

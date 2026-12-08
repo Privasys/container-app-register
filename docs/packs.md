@@ -320,6 +320,16 @@ register, and changes none: oversight of who belongs where, as
 `invitations` is of who is being let in, and with the same rule on names.
 Anyone else is refused.
 
+An organisation's administrators, and the bare `members` permission, name
+and stand down its administrators (`POST /api/v1/organisations/{key}/admins`,
+`{"sub", "admin", "reason"}`). A firm whose administrators have all stopped
+answering needs someone outside it to name one: a role with
+`organisation_admins` may, in an organisation all of whose roles it manages
+(the rule for inviting people into one), and only to name one, saying why.
+The reason is kept in the transaction, which relates to the organisation.
+Standing an administrator down, removing a person and reading the
+organisation's people stay as they are.
+
 Every change to an organisation's membership relates to it by ref,
 `{"type": "relates", "target": "organisation:<key>"}`: an invitation into
 it issued, withdrawn or used, an administrator named or stood down, a

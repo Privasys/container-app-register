@@ -74,7 +74,7 @@ func TestAnOrganisationsPeopleAreReadByItsOwnPeople(t *testing.T) {
 
 	// Reading is all it gives.
 	h.tick()
-	_, err = h.reg.SetOrganisationAdmin(colleague, "ORG-NORTH", "sub-north-2", true)
+	_, err = h.reg.SetOrganisationAdmin(colleague, "ORG-NORTH", "sub-north-2", true, "")
 	refused(t, "a colleague naming an administrator", err)
 	_, err = h.reg.RemoveFromOrganisation(colleague, "ORG-NORTH", "sub-north-1", "Testing.")
 	refused(t, "a colleague removing a person", err)
@@ -103,7 +103,7 @@ func TestAnOrganisationsPeopleAreReadByItsOwnPeople(t *testing.T) {
 		t.Errorf("a cleared office sees %+v", m)
 	}
 	h.tick()
-	_, err = h.reg.SetOrganisationAdmin(office, "ORG-NORTH", "sub-north-2", true)
+	_, err = h.reg.SetOrganisationAdmin(office, "ORG-NORTH", "sub-north-2", true, "")
 	refused(t, "the office naming an administrator", err)
 
 	// A role without it, and outside the organisation, is refused.

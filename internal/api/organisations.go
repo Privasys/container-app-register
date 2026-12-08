@@ -14,16 +14,18 @@ func (s *Server) organisationMembers(req *request) (any, error) {
 }
 
 // setOrganisationAdmin makes a person an administrator of their
-// organisation, or stops them being one.
+// organisation, or stops them being one; with a reason, which naming one in
+// an organisation the caller does not administer requires.
 func (s *Server) setOrganisationAdmin(req *request) (any, error) {
 	var in struct {
-		Sub   string `json:"sub"`
-		Admin bool   `json:"admin"`
+		Sub    string `json:"sub"`
+		Admin  bool   `json:"admin"`
+		Reason string `json:"reason"`
 	}
 	if err := decode(req.r, &in); err != nil {
 		return nil, err
 	}
-	txn, err := req.reg.SetOrganisationAdmin(req.p, req.r.PathValue("key"), in.Sub, in.Admin)
+	txn, err := req.reg.SetOrganisationAdmin(req.p, req.r.PathValue("key"), in.Sub, in.Admin, in.Reason)
 	if err != nil {
 		return nil, err
 	}

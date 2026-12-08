@@ -33,6 +33,10 @@ const (
 	// changes none. A person reads their own organisation's people without
 	// it.
 	PermOrganisationMembers = "organisation_members"
+	// PermOrganisationAdmins names an administrator of an organisation all
+	// of whose roles the caller manages, saying why: for a firm whose
+	// administrators have gone. It changes nothing else in the organisation.
+	PermOrganisationAdmins = "organisation_admins"
 )
 
 // membersOn is the prefix of the members permission narrowed to a role.
