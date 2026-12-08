@@ -284,7 +284,7 @@ func (r *Register) SetOrganisationAdmin(p *auth.Principal, organisation, sub str
 		txn, err = r.commit(tx, model.Envelope{
 			Kind: model.KindAffiliationAdmin, Tenant: p.Tenant, Author: principalAuthor(p), Timestamp: at,
 			Message: clip(fmt.Sprintf("%s organisation %s", verb, organisation), model.MaxSummary),
-			Refs:    []model.Ref{organisationRef(organisation)},
+			Refs:    organisationRefs(organisation),
 		}, []model.WriteOp{{
 			Table: "affiliations", Key: map[string]any{"tenant": p.Tenant, "sub": sub, "organisation": organisation},
 			Values: map[string]any{"admin": admin},

@@ -299,12 +299,21 @@ func (r *Register) grant(tx *store.Tx, kind string, author model.Author, tenant,
 	return r.commit(tx, env, ops)
 }
 
-// organisationRef relates a membership transaction to the organisation whose
+// maxRefTarget is the longest target the log's ref index holds
+// (tx_refs.target).
+const maxRefTarget = 160
+
+// organisationRefs relates a membership transaction to the organisation whose
 // membership it changes, so that an organisation's membership can be read
 // from the log by ref (GET /api/v1/log?ref_type=relates&target=...). It names
-// the organisation's key, never a person.
-func organisationRef(key string) model.Ref {
-	return model.Ref{Type: model.RefRelates, Target: "organisation:" + key}
+// the organisation's key, never a person. A key too long for the index gets
+// no ref, rather than every change to its membership failing to commit.
+func organisationRefs(key string) []model.Ref {
+	target := "organisation:" + key
+	if len(target) > maxRefTarget {
+		return nil
+	}
+	return []model.Ref{{Type: model.RefRelates, Target: target}}
 }
 
 // inviteRef relates a transaction to the invitation it is about.
@@ -315,7 +324,7 @@ func inviteRef(id string) model.Ref { return model.Ref{Type: model.RefRelates, T
 func membershipRefs(inv *Invite) []model.Ref {
 	refs := []model.Ref{inviteRef(inv.ID)}
 	if inv.Organisation != "" {
-		refs = append(refs, organisationRef(inv.Organisation))
+		refs = append(refs, organisationRefs(inv.Organisation)...)
 	}
 	return refs
 }

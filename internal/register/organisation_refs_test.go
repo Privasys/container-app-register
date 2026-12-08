@@ -4,7 +4,9 @@
 package register_test
 
 import (
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Privasys/container-app-register/internal/model"
@@ -75,4 +77,66 @@ func TestMembershipChangesRelateToTheirOrganisation(t *testing.T) {
 	if err != nil || len(byInvite) != 2 {
 		t.Errorf("the withdrawn invitation's transactions: %d %v", len(byInvite), err)
 	}
+}
+
+// An organisation whose key is too long for the log's ref index still has
+// its membership changed: the changes carry no organisation ref, and keep
+// the invitation's.
+func TestALongOrganisationKeyDoesNotStopItsMembership(t *testing.T) {
+	h := newHarnessWith(t, t.TempDir(), carPackWithLongKeys(t))
+	long := "ORG-" + strings.Repeat("L", 150)
+	recordOrganisations(t, h, long)
+	operator := h.principal("operator-1", "operator")
+
+	h.tick()
+	inv, secret, err := h.reg.Invite(operator, register.InviteRequest{Role: "police", Organisation: long})
+	if err != nil {
+		t.Fatalf("an invitation into it: %v", err)
+	}
+	h.tick()
+	_, txn, err := h.reg.RedeemInvite("gov", "sub-long-1", inv.ID, secret)
+	if err != nil {
+		t.Fatalf("joining it: %v", err)
+	}
+	want := []model.Ref{{Type: model.RefRelates, Target: "invite:" + inv.ID}}
+	if !slices.Equal(txn.Envelope.Refs, want) {
+		t.Errorf("joining relates to %v", txn.Envelope.Refs)
+	}
+	join(t, h, "sub-long-1", "sub-long-2", register.InviteRequest{Organisation: long})
+	h.tick()
+	if _, err := h.reg.SetOrganisationAdmin(h.principal("sub-long-1", "police"), long, "sub-long-2", true); err != nil {
+		t.Errorf("naming an administrator: %v", err)
+	}
+	h.tick()
+	if _, err := h.reg.RemoveFromOrganisation(h.principal("sub-long-1", "police"), long, "sub-long-2", "Left."); err != nil {
+		t.Errorf("removing a person: %v", err)
+	}
+	h.tick()
+	if _, err := h.reg.WithdrawOrganisationRole(operator, long, "police", "Disbanded."); err != nil {
+		t.Errorf("withdrawing a role: %v", err)
+	}
+}
+
+// The organisations pack with organisation references and names of any
+// length.
+func carPackWithLongKeys(t *testing.T) []byte {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal(carPackWithOrganisations(t), &doc); err != nil {
+		t.Fatal(err)
+	}
+	orgs := doc["organisations"].(map[string]any)["class"]
+	for _, c := range doc["classes"].([]any) {
+		class := c.(map[string]any)
+		if class["name"] != orgs {
+			continue
+		}
+		props := class["schema"].(map[string]any)["properties"].(map[string]any)
+		for _, name := range []string{"reference", "name"} {
+			delete(props[name].(map[string]any), "pattern")
+			delete(props[name].(map[string]any), "maxLength")
+		}
+	}
+	out, _ := json.Marshal(doc)
+	return out
 }
