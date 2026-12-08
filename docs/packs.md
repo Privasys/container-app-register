@@ -127,11 +127,11 @@ that is `pii`, because a natural key is an index term.
 
 ```json
 "work_counts": [
-  { "role": "council_member", "name": "party_tasks", "class": "party_task", "match": { "state": "open" } }
+  { "role": "clerk", "name": "open_cases", "class": "case", "match": { "state": "open" } }
 ]
 ```
 
-`status` and `match` (projected properties) filter as on a list; a role that does not read the class counts none; each count stops at 1000. `waiting` is their sum. `counterparty` counts proposals waiting on the person's own answer, whatever role they act in. Counts only: nothing about the items.
+`status` (one of the class's statuses) and `match` (its queryable properties) filter as on a list, and the pack is refused when either names something the class does not have; a role that does not read the class counts none; each count stops at 1000. `waiting` is their sum. `counterparty` counts proposals waiting on the person's own answer, whatever role they act in. Counts only: nothing about the items.
 
 ### Conditions
 

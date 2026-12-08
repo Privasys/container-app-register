@@ -8,6 +8,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/Privasys/container-app-register/internal/pack"
 	"github.com/Privasys/container-app-register/internal/register"
 )
 
@@ -96,5 +97,33 @@ func fileVehicle(t *testing.T, h *harness, sub, plate string) {
 		Evidence: map[string]string{"proof_of_conformity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A count that names a status or a property the class does not have is
+// refused when the pack loads, not when someone asks for their counts.
+func TestAWorkCountNamesWhatItsClassHas(t *testing.T) {
+	raw, err := os.ReadFile(packPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func(count map[string]any) error {
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		doc["work_counts"] = []any{count}
+		out, _ := json.Marshal(doc)
+		_, err := pack.Load(out)
+		return err
+	}
+	if err := load(map[string]any{"role": "police", "name": "vehicles", "class": "vehicle", "status": "no_such_status"}); err == nil {
+		t.Error("a count with a status its class does not have loaded")
+	}
+	if err := load(map[string]any{"role": "police", "name": "vehicles", "class": "vehicle", "match": map[string]any{"no_such_property": "x"}}); err == nil {
+		t.Error("a count matching a property its class does not query loaded")
+	}
+	if err := load(map[string]any{"role": "police", "name": "vehicles", "class": "vehicle"}); err != nil {
+		t.Errorf("a plain count refused: %v", err)
 	}
 }

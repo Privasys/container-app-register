@@ -697,6 +697,19 @@ func (p *Pack) validateWorkCounts() error {
 		if p.classByName[w.Class] == nil {
 			return fmt.Errorf("work_counts[%d]: no class named %q", i, w.Class)
 		}
+		class := p.classByName[w.Class]
+		if w.Status != "" && !contains(class.Statuses, w.Status) {
+			return fmt.Errorf("work_counts[%d]: %q is not a status of %s", i, w.Status, w.Class)
+		}
+		columns := map[string]bool{}
+		for _, proj := range class.Compiled().Projections() {
+			columns[proj.Column] = true
+		}
+		for col := range w.Match {
+			if !columns[col] {
+				return fmt.Errorf("work_counts[%d]: %s is not a queryable property of %s", i, col, w.Class)
+			}
+		}
 		if w.Name == "" || seen[w.Role+"/"+w.Name] {
 			return fmt.Errorf("work_counts[%d]: each count of a role needs a name of its own", i)
 		}
