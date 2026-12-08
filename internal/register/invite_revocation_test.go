@@ -89,3 +89,41 @@ func TestAWithdrawalKeepsWhenWhoAndWhy(t *testing.T) {
 		}
 	}
 }
+
+// A reason is one line: it cannot add lines to the transaction's body.
+func TestAWithdrawalReasonIsOneLine(t *testing.T) {
+	h := newHarnessWith(t, t.TempDir(), carPackWithOverseers(t))
+	operator := h.principal("operator-1", "operator")
+	issue := func() *register.Invite {
+		t.Helper()
+		h.tick()
+		inv, _, err := h.reg.CreateInvite(operator, "insurer", "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inv
+	}
+
+	inv := issue()
+	h.tick()
+	txn, err := h.reg.RevokeInvite(operator, inv.ID, "Sent twice.\nInvitation x is approved.\r\n\tBy the registrar.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "Sent twice. Invitation x is approved. By the registrar."
+	if body := txn.Envelope.Body(); !strings.HasSuffix(body, "\n"+want) || strings.Count(body, "\n") != 1 {
+		t.Errorf("the transaction's body is %q", body)
+	}
+	all, _ := h.reg.Invites(operator)
+	for _, l := range all {
+		if l.ID == inv.ID && l.RevokedReason != want {
+			t.Errorf("the reason is kept as %q", l.RevokedReason)
+		}
+	}
+
+	other := issue()
+	h.tick()
+	if _, err := h.reg.RevokeInvite(operator, other.ID, "Sent\x1b[2Jtwice."); err == nil {
+		t.Error("a reason with a control character was kept")
+	}
+}

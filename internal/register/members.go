@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Privasys/container-app-register/internal/auth"
 	"github.com/Privasys/container-app-register/internal/model"
@@ -810,7 +811,12 @@ func (r *Register) Invites(p *auth.Principal) ([]*Invite, error) {
 // RevokeInvite withdraws an invitation nobody has used, saying why when the
 // caller gives a reason. When, by whom and why are kept with the invitation.
 func (r *Register) RevokeInvite(p *auth.Principal, id, reason string) (*model.Transaction, error) {
-	reason = strings.TrimSpace(reason)
+	// The reason is one line of the transaction's body: line breaks and runs
+	// of spaces fold into one space, so it cannot add lines of its own.
+	reason = strings.Join(strings.Fields(reason), " ")
+	if strings.IndexFunc(reason, unicode.IsControl) >= 0 {
+		return nil, fmt.Errorf("a reason for withdrawing may not contain control characters")
+	}
 	if len([]rune(reason)) > MaxRevokeReason {
 		return nil, fmt.Errorf("a reason for withdrawing is at most %d characters; it is kept for good, so leave personal details out of it", MaxRevokeReason)
 	}
