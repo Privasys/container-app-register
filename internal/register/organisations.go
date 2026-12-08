@@ -119,14 +119,21 @@ func (r *Register) organisationNameIn(tx *store.Tx, tenant, key string) string {
 	return key
 }
 
-// isOrganisationAdmin says whether the person administers the organisation.
-func (r *Register) isOrganisationAdmin(tx *store.Tx, tenant, sub, organisation string) (bool, error) {
+// affiliationIn says whether the person belongs to the organisation, and
+// whether they administer it.
+func (r *Register) affiliationIn(tx *store.Tx, tenant, sub, organisation string) (belongs, admin bool, err error) {
 	row, err := tx.QueryOne("SELECT admin FROM `affiliations` WHERE tenant = " + store.Lit(tenant) +
 		" AND sub = " + store.Lit(sub) + " AND organisation = " + store.Lit(organisation))
 	if err != nil || row == nil {
-		return false, err
+		return false, false, err
 	}
-	return row.Bool("admin"), nil
+	return true, row.Bool("admin"), nil
+}
+
+// isOrganisationAdmin says whether the person administers the organisation.
+func (r *Register) isOrganisationAdmin(tx *store.Tx, tenant, sub, organisation string) (bool, error) {
+	_, admin, err := r.affiliationIn(tx, tenant, sub, organisation)
+	return admin, err
 }
 
 func (r *Register) affiliatesIn(tx *store.Tx, tenant, organisation string) ([]Affiliation, error) {
@@ -244,16 +251,15 @@ func (r *Register) peopleView(tx *store.Tx, p *auth.Principal, organisation stri
 	if p.Can(auth.PermMembers) {
 		return membersView{allRoles: true, names: true}, nil
 	}
-	row, err := tx.QueryOne("SELECT admin FROM `affiliations` WHERE tenant = " + store.Lit(p.Tenant) +
-		" AND sub = " + store.Lit(p.Sub) + " AND organisation = " + store.Lit(organisation))
+	belongs, admin, err := r.affiliationIn(tx, p.Tenant, p.Sub, organisation)
 	if err != nil {
 		return membersView{}, err
 	}
 	oversight := p.Can(auth.PermOrganisationMembers)
 	switch {
-	case row != nil && row.Bool("admin"):
+	case admin:
 		return membersView{allRoles: true, names: true}, nil
-	case row != nil:
+	case belongs:
 		return membersView{allRoles: oversight, names: true}, nil
 	case oversight:
 		return membersView{allRoles: true, names: p.PII}, nil

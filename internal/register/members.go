@@ -567,9 +567,8 @@ func (r *Register) issuedByParty(tx *store.Tx, p *auth.Principal, row store.Row,
 	if err != nil || !admin {
 		return false, err
 	}
-	member, err := tx.QueryOne("SELECT sub FROM `affiliations` WHERE tenant = " + store.Lit(p.Tenant) +
-		" AND sub = " + store.Lit(inv.CreatedBy) + " AND organisation = " + store.Lit(inv.Organisation))
-	return member != nil, err
+	belongs, _, err := r.affiliationIn(tx, p.Tenant, inv.CreatedBy, inv.Organisation)
+	return belongs, err
 }
 
 // invitesThrough says whether a pack's invitation rule lets the caller

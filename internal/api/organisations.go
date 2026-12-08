@@ -13,6 +13,17 @@ func (s *Server) organisationMembers(req *request) (any, error) {
 	return map[string]any{"members": members}, nil
 }
 
+// organisationHistory lists the changes to an organisation's membership,
+// newest first.
+func (s *Server) organisationHistory(req *request) (any, error) {
+	entries, err := req.reg.OrganisationHistory(req.p, req.r.PathValue("key"),
+		intParam(req.r, "limit", 50), intParam(req.r, "offset", 0))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"entries": entries}, nil
+}
+
 // setOrganisationAdmin makes a person an administrator of their
 // organisation, or stops them being one; with a reason, which naming one in
 // an organisation the caller does not administer requires.
