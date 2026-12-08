@@ -320,6 +320,16 @@ register, and changes none: oversight of who belongs where, as
 `invitations` is of who is being let in, and with the same rule on names.
 Anyone else is refused.
 
+Every change to an organisation's membership relates to it by ref,
+`{"type": "relates", "target": "organisation:<key>"}`: an invitation into
+it issued, withdrawn or used, an administrator named or stood down, a
+person removed, a role withdrawn from it. A role that reads the log
+(`explorer`) reads an organisation's membership history with
+`GET /api/v1/log?ref_type=relates&target=organisation:<key>`. Transactions
+about an invitation also relate to `invite:<id>`. The ref names the
+organisation's key, never a person; changes made before the refs were
+written carry none.
+
 ### How a role is held
 
 `held` says where a role comes from: `person` (the default), granted to

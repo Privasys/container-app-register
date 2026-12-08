@@ -184,6 +184,7 @@ func (r *Register) MarkReminded(id string) error {
 		_, err := r.commit(tx, model.Envelope{
 			Kind: model.KindInviteRemind, Tenant: r.opts.Tenant, Author: r.systemAuthor("Reminders"), Timestamp: at,
 			Message: clip("Remind the person invited by invitation "+id, model.MaxSummary),
+			Refs:    []model.Ref{inviteRef(id)},
 		}, []model.WriteOp{{
 			Table: "invite_recipients", Key: map[string]any{"id": id}, Values: map[string]any{"reminded_at": at},
 		}})
