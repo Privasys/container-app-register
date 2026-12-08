@@ -77,10 +77,10 @@ func TestADraftNamesWhoStartedAndLastSavedIt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := reg.SeeIdentity("sub-clerk-1", "", "Ana Quayle"); err != nil {
+	if _, err := reg.SeeIdentity("sub-clerk-1", "", "Ana North"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reg.SeeIdentity("sub-clerk-2", "", "Rhys Kermode"); err != nil {
+	if _, err := reg.SeeIdentity("sub-clerk-2", "", "Rhys South"); err != nil {
 		t.Fatal(err)
 	}
 	srv.Ready(reg, auth.DevVerifier{})
@@ -98,11 +98,11 @@ func TestADraftNamesWhoStartedAndLastSavedIt(t *testing.T) {
 		t.Fatalf("list: %d %v", status, out)
 	}
 	d := listed[0].(map[string]any)
-	if d["created_by_display"] != "Ana Quayle" || d["updated_by_display"] != "Ana Quayle" || d["updated_by"] != "sub-clerk-1" {
+	if d["created_by_display"] != "Ana North" || d["updated_by_display"] != "Ana North" || d["updated_by"] != "sub-clerk-1" {
 		t.Errorf("the draft is listed as %v", d)
 	}
 	status, out = call(t, ts, http.MethodGet, "/api/v1/drafts/"+id, "sub-clerk-1", "")
-	if d := out["draft"].(map[string]any); status != http.StatusOK || d["updated_by_display"] != "Ana Quayle" || d["workflow"] != "register_owner" {
+	if d := out["draft"].(map[string]any); status != http.StatusOK || d["updated_by_display"] != "Ana North" || d["workflow"] != "register_owner" {
 		t.Errorf("the draft reads as %d %v", status, out)
 	}
 
