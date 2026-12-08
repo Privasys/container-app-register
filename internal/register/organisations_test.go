@@ -230,8 +230,14 @@ func TestOrganisationAdministrators(t *testing.T) {
 	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-1", false); err != nil {
 		t.Errorf("with two administrators, one stepped down: %v", err)
 	}
-	if _, err := h.reg.OrganisationMembers(admin, "ORG-NORTH"); err == nil {
-		t.Error("a former administrator listed the organisation's members")
+	// A former administrator still reads their organisation's people, as
+	// every colleague does, and changes nothing.
+	if _, err := h.reg.OrganisationMembers(admin, "ORG-NORTH"); err != nil {
+		t.Errorf("a former administrator reading their organisation's people: %v", err)
+	}
+	h.tick()
+	if _, err := h.reg.SetOrganisationAdmin(admin, "ORG-NORTH", "sub-north-1", true); err == nil {
+		t.Error("a former administrator named themselves administrator again")
 	}
 	members, err := h.reg.OrganisationMembers(h.principal("sub-north-2", "police"), "ORG-NORTH")
 	if err != nil || len(members) != 2 || !slices.Contains(members[0].Roles, "police") {

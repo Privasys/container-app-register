@@ -152,8 +152,13 @@ type OrganisationMember struct {
 	Display string `json:"display,omitempty"`
 }
 
-// OrganisationMembers lists the people of an organisation, for its own
-// administrators and for whoever manages the register's members.
+// OrganisationMembers lists the people of an organisation, to read. Its
+// administrators and whoever manages the register's members see each
+// person's roles and name. A colleague who is not an administrator sees
+// each person's name and only the roles the organisation gives, not what
+// they hold elsewhere. A role with the organisation_members permission sees
+// every person's roles, and their names only when it is cleared for
+// personal data. Changing the people stays with mayAdminister.
 func (r *Register) OrganisationMembers(p *auth.Principal, organisation string) ([]OrganisationMember, error) {
 	names, err := r.profileNames()
 	if err != nil {
@@ -161,23 +166,69 @@ func (r *Register) OrganisationMembers(p *auth.Principal, organisation string) (
 	}
 	var out []OrganisationMember
 	err = r.st.Do(func(tx *store.Tx) error {
-		if err := r.mayAdminister(tx, p, organisation); err != nil {
+		view, err := r.peopleView(tx, p, organisation)
+		if err != nil {
 			return err
 		}
 		affs, err := r.affiliatesIn(tx, p.Tenant, organisation)
 		if err != nil {
 			return err
 		}
-		for _, a := range affs {
-			roles, err := r.rolesOf(tx, p.Tenant, a.Sub)
-			if err != nil {
+		var given []string
+		if !view.allRoles {
+			if given, err = r.organisationRolesIn(tx, p.Tenant, organisation); err != nil {
 				return err
 			}
-			out = append(out, OrganisationMember{Affiliation: a, Roles: roles, Display: names[a.Sub]})
+		}
+		for _, a := range affs {
+			m := OrganisationMember{Affiliation: a, Roles: given}
+			if view.allRoles {
+				if m.Roles, err = r.rolesOf(tx, p.Tenant, a.Sub); err != nil {
+					return err
+				}
+			}
+			if view.names {
+				m.Display = names[a.Sub]
+			}
+			out = append(out, m)
 		}
 		return nil
 	})
 	return out, err
+}
+
+// membersView is what a reader of an organisation's people is shown.
+type membersView struct {
+	// allRoles shows every role a person holds in the register; without
+	// it, only the roles the organisation gives.
+	allRoles bool
+	// names shows each person's recorded name.
+	names bool
+}
+
+// peopleView admits whoever may read an organisation's people, and says
+// what they see: a person who belongs to it, administrator or not, whoever
+// manages the register's members, and a role with the organisation_members
+// permission. Reading grants nothing else.
+func (r *Register) peopleView(tx *store.Tx, p *auth.Principal, organisation string) (membersView, error) {
+	if p.Can(auth.PermMembers) {
+		return membersView{allRoles: true, names: true}, nil
+	}
+	row, err := tx.QueryOne("SELECT admin FROM `affiliations` WHERE tenant = " + store.Lit(p.Tenant) +
+		" AND sub = " + store.Lit(p.Sub) + " AND organisation = " + store.Lit(organisation))
+	if err != nil {
+		return membersView{}, err
+	}
+	oversight := p.Can(auth.PermOrganisationMembers)
+	switch {
+	case row != nil && row.Bool("admin"):
+		return membersView{allRoles: true, names: true}, nil
+	case row != nil:
+		return membersView{allRoles: oversight, names: true}, nil
+	case oversight:
+		return membersView{allRoles: true, names: p.PII}, nil
+	}
+	return membersView{}, fmt.Errorf("%s may not read the people of organisation %s: it is not theirs", p.Acting, organisation)
 }
 
 func (r *Register) mayAdminister(tx *store.Tx, p *auth.Principal, organisation string) error {
