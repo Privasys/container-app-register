@@ -677,6 +677,12 @@ func (s *Server) listTasks(req *request) (any, error) {
 	return map[string]any{"tasks": tasks, "count": len(tasks)}, nil
 }
 
+// myWorkCounts counts the work waiting for the caller under each role they
+// hold, so they know where to switch before they do.
+func (s *Server) myWorkCounts(req *request) (any, error) {
+	return req.reg.WorkCounts(req.p)
+}
+
 func (s *Server) getTask(req *request) (any, error) {
 	return req.reg.Task(req.p, req.r.PathValue("id"))
 }

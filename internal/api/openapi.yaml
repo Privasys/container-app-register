@@ -436,6 +436,19 @@ paths:
       responses:
         "200": { description: OK }
 
+  /api/v1/me/work-counts:
+    get:
+      tags: [Workflows]
+      summary: Work waiting for the caller under each role they hold
+      description: >-
+        For each held role, as if acting in it: proposals awaiting a decision
+        in the workflows it decides (review), and the records the pack's
+        work_counts name for it, within its scope (records, by name; at most
+        1000 each). Counterparty counts the proposals waiting on the caller's
+        own answer. Counts only.
+      responses:
+        "200": { description: "{roles: [{role, waiting, review, records}], counterparty}" }
+
   /api/v1/tasks/{id}:
     get:
       tags: [Workflows]
