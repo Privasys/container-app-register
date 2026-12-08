@@ -53,6 +53,33 @@ func draftError(err error) error {
 	return err
 }
 
+// shownDraft is a draft as served, with the recorded names of who started it
+// and who last saved it. Drafts are shared by the colleagues of one
+// organisation, who are the only ones served them, and "last saved by a
+// colleague" says too little when several work on one firm's filings.
+type shownDraft struct {
+	*drafts.Draft
+	CreatedByDisplay string `json:"created_by_display,omitempty"`
+	UpdatedByDisplay string `json:"updated_by_display,omitempty"`
+}
+
+// withNames names the authors of drafts the caller was already served.
+func withNames(req *request, list ...*drafts.Draft) ([]shownDraft, error) {
+	subs := make([]string, 0, 2*len(list))
+	for _, d := range list {
+		subs = append(subs, d.CreatedBy, d.UpdatedBy)
+	}
+	names, err := req.reg.DisplayNames(subs...)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]shownDraft, len(list))
+	for i, d := range list {
+		out[i] = shownDraft{Draft: d, CreatedByDisplay: names[d.CreatedBy], UpdatedByDisplay: names[d.UpdatedBy]}
+	}
+	return out, nil
+}
+
 func (s *Server) listDrafts(req *request) (any, error) {
 	store, err := s.draftStore()
 	if err != nil {
@@ -66,7 +93,11 @@ func (s *Server) listDrafts(req *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"drafts": list}, nil
+	shown, err := withNames(req, list...)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"drafts": shown}, nil
 }
 
 func (s *Server) createDraft(req *request) (any, error) {
@@ -117,7 +148,11 @@ func (s *Server) getDraft(req *request) (any, error) {
 	if err != nil {
 		return nil, draftError(err)
 	}
-	return map[string]any{"draft": d, "scheme_current": d.Scheme == req.reg.Pack().Version}, nil
+	shown, err := withNames(req, d)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"draft": shown[0], "scheme_current": d.Scheme == req.reg.Pack().Version}, nil
 }
 
 func (s *Server) saveDraft(req *request) (any, error) {

@@ -250,6 +250,33 @@ func truncateRunes(s string, n int) string {
 	return string(runes[:n])
 }
 
+// DisplayNames maps each of the given subjects that has a readable recorded
+// name to that name. The name is read from the person's sealed profile when
+// it is asked for and is never kept beside what it names, so an erased
+// profile stops naming anyone at once. Only the profiles asked for are
+// opened, each once.
+func (r *Register) DisplayNames(subs ...string) (map[string]string, error) {
+	out := make(map[string]string, len(subs))
+	err := r.st.Do(func(tx *store.Tx) error {
+		seen := make(map[string]bool, len(subs))
+		for _, sub := range subs {
+			if sub == "" || seen[sub] {
+				continue
+			}
+			seen[sub] = true
+			profile, err := r.profileIn(tx, sub)
+			if err != nil {
+				return err
+			}
+			if profile.Name != "" && !profile.Erased {
+				out[sub] = profile.Name
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
 // profileNames maps every subject with a readable recorded name to that name.
 func (r *Register) profileNames() (map[string]string, error) {
 	names := map[string]string{}

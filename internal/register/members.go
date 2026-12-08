@@ -77,6 +77,9 @@ type Invite struct {
 	OrganisationRoles []string `json:"organisation_roles,omitempty"`
 	// UsedByDisplay is the recorded name of the person who used it.
 	UsedByDisplay string `json:"used_by_display,omitempty"`
+	// CreatedByDisplay is the recorded name of the person who issued it,
+	// shown under the rule for UsedByDisplay.
+	CreatedByDisplay string `json:"created_by_display,omitempty"`
 }
 
 // InviteeShown is who an open emailed invitation is for, as listed: the
@@ -734,9 +737,9 @@ func (r *Register) decodeInvite(row store.Row) *Invite {
 // those issued under the role they act in, and, for an organisation's
 // administrator, those issued into the organisation by its own people. With
 // the invitations permission, every invitation, to read. Neither the secret
-// nor its hash is served; who an open invitation is for, and who used one,
-// are shown to the party that issued it, and to an overseer cleared for
-// personal data.
+// nor its hash is served; who an open invitation is for, who issued it and
+// who used one are shown to the party that issued it, and to an overseer
+// cleared for personal data.
 func (r *Register) Invites(p *auth.Principal) ([]*Invite, error) {
 	names, err := r.profileNames()
 	if err != nil {
@@ -774,6 +777,7 @@ func (r *Register) Invites(p *auth.Principal) ([]*Invite, error) {
 			}
 			if ours || p.PII {
 				inv.UsedByDisplay = names[inv.UsedBy]
+				inv.CreatedByDisplay = names[inv.CreatedBy]
 			} else {
 				inv.To = nil
 			}
