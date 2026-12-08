@@ -53,7 +53,7 @@ func TestAFinishedInvitationForgetsItsRecipient(t *testing.T) {
 			return err
 		},
 		"withdrawn": func(h *harness, inv *register.Invite, _ string) error {
-			_, err := h.reg.RevokeInvite(h.principal("operator-1", "operator"), inv.ID)
+			_, err := h.reg.RevokeInvite(h.principal("operator-1", "operator"), inv.ID, "")
 			return err
 		},
 		"expired": func(h *harness, _ *register.Invite, _ string) error {
@@ -138,7 +138,7 @@ func TestAnOpenEmailedInvitationShowsWhoItIsFor(t *testing.T) {
 		t.Fatalf("the bare link listed as %+v", b)
 	}
 	h.tick()
-	if _, err := h.reg.RevokeInvite(operator, emailed.ID); err != nil {
+	if _, err := h.reg.RevokeInvite(operator, emailed.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if e := listed()[emailed.ID]; !e.Emailed || e.To != nil {

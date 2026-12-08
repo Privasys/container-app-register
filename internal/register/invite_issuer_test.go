@@ -85,7 +85,7 @@ func TestEachPartySeesTheInvitationsItIssued(t *testing.T) {
 			t.Errorf("the open invitation into the organisation shows roles %v", inv.OrganisationRoles)
 		}
 	}
-	_, err = h.reg.RevokeInvite(operator, colleague.ID)
+	_, err = h.reg.RevokeInvite(operator, colleague.ID, "")
 	refused(t, "the operator withdrawing the organisation's invitation", err)
 
 	// The organisation's party: what its own people issued into it.
@@ -93,7 +93,7 @@ func TestEachPartySeesTheInvitationsItIssued(t *testing.T) {
 	if err != nil || !slices.Equal(ids(got), []string{colleague.ID}) || got[0].To == nil || got[0].To.Name != "A Colleague" {
 		t.Fatalf("the administrator lists %+v %v", got, err)
 	}
-	_, err = h.reg.RevokeInvite(admin, insurer.ID)
+	_, err = h.reg.RevokeInvite(admin, insurer.ID, "")
 	refused(t, "the administrator withdrawing the operator's invitation", err)
 
 	// Oversight reads everything and withdraws nothing; the names are for
@@ -114,7 +114,7 @@ func TestEachPartySeesTheInvitationsItIssued(t *testing.T) {
 		}
 	}
 	h.tick()
-	_, err = h.reg.RevokeInvite(h.principal("overseer-2", "overseer_pii"), insurer.ID)
+	_, err = h.reg.RevokeInvite(h.principal("overseer-2", "overseer_pii"), insurer.ID, "")
 	refused(t, "an overseer withdrawing", err)
 
 	// A fellow administrator sees and withdraws the organisation's own.
@@ -128,7 +128,7 @@ func TestEachPartySeesTheInvitationsItIssued(t *testing.T) {
 		t.Errorf("the fellow administrator lists %v", ids(got))
 	}
 	h.tick()
-	if _, err := h.reg.RevokeInvite(fellow, colleague.ID); err != nil {
+	if _, err := h.reg.RevokeInvite(fellow, colleague.ID, ""); err != nil {
 		t.Errorf("the fellow administrator withdrawing: %v", err)
 	}
 

@@ -142,9 +142,9 @@ func TestAClerkSeesAndWithdrawsOnlyItsOwnRoles(t *testing.T) {
 		t.Fatalf("the clerk lists %+v %v", listed, err)
 	}
 	h.tick()
-	_, err = h.reg.RevokeInvite(clerk, other.ID)
+	_, err = h.reg.RevokeInvite(clerk, other.ID, "")
 	refused(t, "withdrawing another party's invitation", err)
-	if _, err := h.reg.RevokeInvite(clerk, mine.ID); err != nil {
+	if _, err := h.reg.RevokeInvite(clerk, mine.ID, ""); err != nil {
 		t.Errorf("withdrawing its own: %v", err)
 	}
 	if all, _ := h.reg.Invites(operator); len(all) != 1 || all[0].ID != other.ID {
