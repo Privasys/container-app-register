@@ -28,7 +28,7 @@ type OrganisationHistoryEntry struct {
 }
 
 // OrganisationHistory lists the changes to an organisation's membership,
-// newest first: invitations into it issued, withdrawn, reminded and used,
+// newest first: invitations into it issued, withdrawn and used,
 // administrators named and stood down, people removed, roles withdrawn.
 // They are the transactions that relate to organisation:<key>, so changes
 // made before those refs were written are not listed, nor those of an
@@ -101,12 +101,11 @@ func (r *Register) mayReadOrganisationHistory(tx *store.Tx, p *auth.Principal, o
 		}
 		return nil
 	case pack.HistoryMembers:
-		row, err := tx.QueryOne("SELECT sub FROM `affiliations` WHERE tenant = " + store.Lit(p.Tenant) +
-			" AND sub = " + store.Lit(p.Sub) + " AND organisation = " + store.Lit(organisation))
+		belongs, _, err := r.affiliationIn(tx, p.Tenant, p.Sub, organisation)
 		if err != nil {
 			return err
 		}
-		if row == nil {
+		if !belongs {
 			return refused
 		}
 		return nil
