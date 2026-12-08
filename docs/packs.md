@@ -326,7 +326,9 @@ asserted at sign-in, from the profile the register already keeps sealed
 (nothing new is kept, and erasing the profile removes it here too). It is
 shown to the organisation's administrators and to a role with the
 `member_emails` permission, either cleared for personal data
-(`pii`). Off, which is the default, no list carries an email.
+(`pii`). Off, which is the default, no list carries an email. The
+permission adds emails to the lists a role already reads: to see every
+organisation's, a role also needs `organisation_members`.
 
 An organisation's administrators, and the bare `members` permission, name
 and stand down its administrators (`POST /api/v1/organisations/{key}/admins`,
