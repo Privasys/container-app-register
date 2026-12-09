@@ -163,6 +163,11 @@ reports as `derived` so nobody has to guess. Either way the register
 records a check value, so a restart with the wrong key says the key is
 wrong rather than reporting a corrupt store.
 
+The register keeps its configuration on the sealed volume (see
+[Restarts](docs/operations.md#restarts)), so a restart brings it back
+without a new configure call, unless the commitment key was delivered:
+that key is never written down.
+
 Locally, without the platform:
 
 ```bash

@@ -103,6 +103,17 @@ func run(log *slog.Logger) error {
 	}
 	server.Standby = app.standbyStatus
 	server.Deliveries = app.deliveries
+	server.ConfigureCore = app.reconfigure
+
+	if !cfg.SelfConfigure {
+		// A register the runtime restarted brings itself back from the
+		// configuration it kept, before it listens; one whose kept
+		// configuration cannot be read does not start at all.
+		if app.saved, err = loadSaved(cfg.DataDir); err != nil {
+			return err
+		}
+		app.restore()
+	}
 
 	if cfg.SelfConfigure {
 		// A register that configures itself is one of two things: a
@@ -175,6 +186,15 @@ type application struct {
 
 	standbyMu    sync.RWMutex
 	standbyState map[string]any
+
+	// saved is the configuration kept on the volume, nil before the first
+	// configure call; savedMu guards it against concurrent configure calls.
+	savedMu sync.Mutex
+	saved   *savedConfiguration
+	// ck is the commitment key the running register opened its store with,
+	// held to publish its fingerprint again; ctx lives as long as it does.
+	ck  [32]byte
+	ctx context.Context
 }
 
 // configuration is the deployer's document.
@@ -228,6 +248,11 @@ func (a *application) configure(document []byte) (*register.Register, auth.Verif
 			return nil, nil, fmt.Errorf("configuration: %w", err)
 		}
 	}
+	// What the call does not name, the kept configuration gives: after a
+	// restart with a delivered key, the call need carry only the key.
+	a.savedMu.Lock()
+	doc.fillFrom(a.saved)
+	a.savedMu.Unlock()
 
 	packDoc, err := a.resolvePack(doc)
 	if err != nil {
@@ -280,12 +305,32 @@ func (a *application) configure(document []byte) (*register.Register, auth.Verif
 		return nil, nil, err
 	}
 
+	// The configuration is kept before it is put to use, so a register
+	// that serves is one that will come back after a restart. A developer's
+	// copy and a standby configure themselves at every start and keep none.
+	if !a.cfg.SelfConfigure {
+		kept := &savedConfiguration{
+			Tenant: tenant, Pack: doc.Pack, PackRef: doc.PackRef,
+			CheckpointInterval: doc.CheckpointInterval, CommitmentKey: source,
+		}
+		if source == keys.SourceDelivered {
+			kept.CommitmentKeyFingerprint = hex.EncodeToString(keys.Fingerprint(ck))
+		}
+		if err := kept.save(a.cfg.DataDir); err != nil {
+			st.Close()
+			return nil, nil, err
+		}
+		a.savedMu.Lock()
+		a.saved = kept
+		a.savedMu.Unlock()
+	}
+
 	a.close()
 	a.st, a.reg, a.hooks = st, reg, hooks
 	a.manager = platform.NewManager(a.cfg.ManagerURL, a.cfg.ContainerName, a.cfg.ContainerToken)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	a.cancel = cancel
+	a.cancel, a.ctx, a.ck = cancel, ctx, ck
 
 	if err := a.publishConfiguration(ctx, ck); err != nil {
 		// A register that cannot advertise the key it was given is not

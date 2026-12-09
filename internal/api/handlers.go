@@ -27,9 +27,12 @@ import (
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	s.mu.RLock()
-	state, failure := s.state, s.failure
+	state, failure, from := s.state, s.failure, s.configuration
 	s.mu.RUnlock()
 	body := map[string]any{"status": "healthy", "state": state}
+	if from != "" {
+		body["configuration"] = from
+	}
 	if failure != "" {
 		body["error"] = failure
 	}
@@ -108,10 +111,12 @@ func (s *Server) manifest(w http.ResponseWriter, _ *http.Request) {
 
 // configure is the endpoint the platform's freeze gate watches. Until
 // it answers 2xx the enclave manager keeps every other path at 503; the
-// gate re-arms on every restart, so the deployer re-delivers the
-// configuration, and with it the commitment key, each time the register
-// starts. That is the point: the key that binds the register's whole
-// state arrives over an attested channel and lives in memory.
+// gate re-arms on every restart. The register keeps its configuration on
+// the volume and lifts the gate itself after a restart, unless the
+// commitment key was delivered: that key is never kept, so the deployer
+// delivers it again each time the register starts. That is the point of
+// delivering it: the key that binds the register's whole state arrives
+// over an attested channel and lives in memory.
 func (s *Server) configure(w http.ResponseWriter, r *http.Request) {
 	if s.Configure == nil {
 		writeError(w, http.StatusNotImplemented, "this build cannot be configured over HTTP", "")
@@ -129,6 +134,16 @@ func (s *Server) configure(w http.ResponseWriter, r *http.Request) {
 	// name administrators.
 	if running, _, ready := s.register(); ready {
 		out := map[string]any{"status": "already_configured"}
+		if s.ConfigureCore != nil {
+			state, err := s.ConfigureCore(body)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "configuration refused", err.Error())
+				return
+			}
+			if state != "" {
+				out["configuration"] = state
+			}
+		}
 		if err := s.bootstrapMembers(running, body, out); err != nil {
 			writeError(w, http.StatusBadRequest, "configuration refused", err.Error())
 			return
@@ -158,6 +173,7 @@ func (s *Server) configure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Ready(reg, verifier)
+	s.SetConfiguration(ConfigurationByCall)
 	status, err := reg.Status()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "configured, but the register would not report", err.Error())
@@ -193,8 +209,8 @@ func (s *Server) configureMail(body []byte, out map[string]any) error {
 
 // bootstrapMembers names the register's first administrators.
 //
-// The configure call runs again on every restart, because the gate
-// re-arms, so both halves are written to be repeated: a subject who
+// A configure call may come again after a restart, so both halves are
+// written to be repeated: a subject who
 // already holds the role is left alone, and an invitation is only
 // minted while nobody can manage membership, which is the one moment it
 // is needed.
@@ -255,7 +271,21 @@ func (s *Server) bootstrapMembers(reg *register.Register, document []byte, out m
 
 // -- status and shape ------------------------------------------------------
 
-func (s *Server) status(req *request) (any, error) { return req.reg.Status() }
+// status is the register's position, and where its configuration came
+// from: a configure call, or the volume after a restart.
+func (s *Server) status(req *request) (any, error) {
+	st, err := req.reg.Status()
+	if err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	from := s.configuration
+	s.mu.RUnlock()
+	return struct {
+		*register.Status
+		Configuration string `json:"configuration,omitempty"`
+	}{st, from}, nil
+}
 
 // me answers "who am I here". A person who is signed in and holds no
 // role gets an answer too, because that is the state an invitation

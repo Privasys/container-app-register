@@ -58,8 +58,8 @@ arrives over an attested channel and lives only in memory. The register
 publishes SHA-256 of it at OID `1.3.6.1.4.1.65230.5.4.1`, so a
 verifying client confirms the register was given the key it expects
 without the key leaving the enclave. The cost is that the register
-cannot start unattended: the gate re-arms on restart, so the key must
-be re-delivered each time.
+cannot start unattended: the key is never written down, so after a
+restart it must be delivered again (see [Restarts](#restarts)).
 
 Omitting it has the register derive one from the master secret on its
 sealed volume, which starts unattended and is the right answer for a
@@ -69,6 +69,50 @@ is in force as `commitment_key_source`, so nobody has to guess.
 Either way the register writes a check value on first start and
 enforces it thereafter. A restart with the wrong key says the key is
 wrong; it does not open the store and report corruption.
+
+## Restarts
+
+The runtime re-arms its configure gate on every restart, but the
+register's store is on the sealed volume, and so is its configuration.
+Each accepted configure call keeps it in `configuration.json` beside the
+store, written whole or not at all: the tenant, the pack (inline, or the
+`pack_ref` of one baked into the image), the checkpoint interval, and
+where the commitment key came from. Mail, sources, sign-in and approvals
+keep their own settings beside it, as before.
+
+At start, the register reads it:
+
+- **Derived commitment key.** The register configures itself from the
+  kept configuration, brings back the settings kept beside it, publishes
+  its attested values again (the configuration fingerprint and the
+  ledger root, which the runtime forgets on a restart), and only then
+  tells the runtime it is configured (`config-complete`), retrying for a
+  few minutes while the runtime finishes loading it. No one needs to
+  send anything.
+- **Delivered commitment key.** The file holds only the fact, and the
+  key's fingerprint, never the key. The register stays unconfigured and
+  the gate stays armed. A configure call carrying just the
+  `commitment_key` brings it up with the kept tenant and pack; the wrong
+  key is refused.
+- **A file that cannot be read whole** stops the start: the register does
+  not run on part of a configuration. A file that is read but does not
+  bring the register up (a `pack_ref` the image no longer carries, say)
+  leaves it unconfigured, saying why at `/health`, until the next
+  configure call.
+
+`/health` and `/api/v1/status` say where the running configuration came
+from: `configuration` is `configured` (a configure call), `restored`
+(the volume), or `awaiting_commitment_key`.
+
+A configure call to a running register still works. Mail, sources,
+sign-in, approvals and administrators apply at once, as before. Its
+tenant and commitment key are fixed for the life of the store, and a
+call naming others is refused. A new pack or checkpoint interval is
+checked (a pack that does not load is refused), kept, and applies at
+the next restart: the answer says `"configuration": "kept: applies at
+the next restart"`. A pack named by `pack_ref` is read from the image at
+each start, so a new image carries its new pack without a configure
+call.
 
 ## Day one
 

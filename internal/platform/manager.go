@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -101,4 +102,30 @@ func (m *Manager) PublishRoot(ctx context.Context, rootHex string) error {
 		return fmt.Errorf("platform: root is not hex: %w", err)
 	}
 	return m.SetExtension(ctx, OIDLedgerRoot, raw)
+}
+
+// ConfigComplete tells the runtime this container is configured, so it lifts
+// the gate it re-arms on every restart: what a configure call's 2xx does,
+// for a register that found its configuration on the volume.
+func (m *Manager) ConfigComplete(ctx context.Context) error {
+	if m == nil {
+		return nil
+	}
+	endpoint := fmt.Sprintf("%s/api/v1/containers/%s/config-complete", m.baseURL, url.PathEscape(m.container))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader("{}"))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+m.token)
+	resp, err := m.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("platform: config-complete: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("platform: config-complete: %d %s", resp.StatusCode, strings.TrimSpace(string(detail)))
+	}
+	return nil
 }

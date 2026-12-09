@@ -51,6 +51,14 @@ const (
 	StateAwaitingConfiguration = "awaiting_configuration"
 	StateReady                 = "ready"
 	StateFailed                = "failed"
+
+	// Where the running configuration came from, as /health and
+	// /api/v1/status report it.
+	ConfigurationByCall   = "configured"
+	ConfigurationRestored = "restored"
+	// AwaitingCommitmentKey: a configuration was kept on the volume, and
+	// waits for the commitment key it was made with to be delivered again.
+	AwaitingCommitmentKey = "awaiting_commitment_key"
 )
 
 // Server is the HTTP surface. It is created before the register exists,
@@ -58,11 +66,13 @@ const (
 type Server struct {
 	log *slog.Logger
 
-	mu       sync.RWMutex
-	state    string
-	failure  string
-	reg      *register.Register
-	verifier auth.Verifier
+	mu      sync.RWMutex
+	state   string
+	failure string
+	// configuration says where the running configuration came from.
+	configuration string
+	reg           *register.Register
+	verifier      auth.Verifier
 
 	// Configure is called by POST /configure with the deployer's
 	// document. Returning nil is what lifts the platform's freeze gate.
@@ -118,6 +128,10 @@ type Server struct {
 	// each installation registers its own client, and one image serves
 	// them all.
 	SignInClient atomic.Pointer[string]
+	// ConfigureCore takes a configure call made to a running register and
+	// returns what became of what it says about the register itself (its
+	// tenant, pack, commitment key and checkpoint interval).
+	ConfigureCore func(document []byte) (string, error)
 	// ConfigureSignIn takes the configuration document and returns the
 	// sign-in client it set or kept, as ConfigureMail does for the sender.
 	ConfigureSignIn func(document []byte) (string, error)
@@ -142,6 +156,13 @@ func NewServer(log *slog.Logger) *Server {
 }
 
 // Ready installs a configured register.
+// SetConfiguration records where the configuration came from.
+func (s *Server) SetConfiguration(from string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.configuration = from
+}
+
 func (s *Server) Ready(reg *register.Register, verifier auth.Verifier) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
