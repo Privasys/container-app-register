@@ -29,10 +29,21 @@ type writeCtx struct {
 	at      int64
 	by      string            // who the write is for; a record naming its holder binds them in their name
 	pending map[string]string // object id → class
+	// heads is the latest version of each object this write set writes.
+	// An act whose effects update a record and then set its status must
+	// build the second version on the first, which the store does not
+	// hold until the whole set is applied.
+	heads map[string]*recordDraft
+	// deks are the keys this write set mints, so a second version of a
+	// record created in the same act is sealed under the same key.
+	deks map[string][32]byte
 }
 
 func newWriteCtx(tenant string, at int64) *writeCtx {
-	return &writeCtx{tenant: tenant, at: at, pending: map[string]string{}}
+	return &writeCtx{
+		tenant: tenant, at: at, pending: map[string]string{},
+		heads: map[string]*recordDraft{}, deks: map[string][32]byte{},
+	}
 }
 
 // createOps mints an object and writes its first version.
@@ -69,18 +80,27 @@ func (r *Register) createOps(tx *store.Tx, w *writeCtx, class *pack.Class, paylo
 
 // updateOps appends a new version of an existing object.
 func (r *Register) updateOps(tx *store.Tx, w *writeCtx, class *pack.Class, objectID string, payload map[string]any, status string) ([]model.WriteOp, error) {
-	head, err := r.objectRow(tx, w.tenant, objectID)
-	if err != nil {
-		return nil, err
+	var (
+		headClass, headStatus string
+		headVersion           uint64
+	)
+	if written := w.heads[objectID]; written != nil {
+		headClass, headStatus, headVersion = written.class.Name, written.status, written.version
+	} else {
+		head, err := r.objectRow(tx, w.tenant, objectID)
+		if err != nil {
+			return nil, err
+		}
+		if head.Bool("erased") {
+			return nil, fmt.Errorf("%s has been erased and cannot be amended", objectID)
+		}
+		headClass, headStatus, headVersion = head.Str("class"), head.Str("status"), head.Uint("head_version")
 	}
-	if head.Str("class") != class.Name {
-		return nil, fmt.Errorf("%s is a %s, not a %s", objectID, head.Str("class"), class.Name)
-	}
-	if head.Bool("erased") {
-		return nil, fmt.Errorf("%s has been erased and cannot be amended", objectID)
+	if headClass != class.Name {
+		return nil, fmt.Errorf("%s is a %s, not a %s", objectID, headClass, class.Name)
 	}
 	if status == "" {
-		status = head.Str("status")
+		status = headStatus
 	}
 	if !containsString(class.Statuses, status) {
 		return nil, fmt.Errorf("%q is not a status of %s", status, class.Name)
@@ -90,7 +110,7 @@ func (r *Register) updateOps(tx *store.Tx, w *writeCtx, class *pack.Class, objec
 		return nil, err
 	}
 	return r.buildRecordOps(tx, w, recordDraft{
-		class: class, objectID: objectID, version: head.Uint("head_version") + 1,
+		class: class, objectID: objectID, version: headVersion + 1,
 		status: status, payload: payload, schemaID: schemaID,
 	})
 }
@@ -100,14 +120,28 @@ func (r *Register) updateOps(tx *store.Tx, w *writeCtx, class *pack.Class, objec
 // status change is a version like any other and shows up in the
 // object's history in the same place.
 func (r *Register) statusOps(tx *store.Tx, w *writeCtx, class *pack.Class, objectID, status string) ([]model.WriteOp, error) {
-	current, err := r.headVersion(tx, class, objectID)
+	currentStatus, payload, err := r.latestVersion(tx, w, class, objectID)
 	if err != nil {
 		return nil, err
 	}
-	if current.Status == status {
+	if currentStatus == status {
 		return nil, nil
 	}
-	return r.updateOps(tx, w, class, objectID, current.Payload, status)
+	return r.updateOps(tx, w, class, objectID, payload, status)
+}
+
+// latestVersion is an object's status and payload as this write set
+// leaves it so far: a version an earlier effect of the same act wrote,
+// or else the stored head.
+func (r *Register) latestVersion(tx *store.Tx, w *writeCtx, class *pack.Class, objectID string) (string, map[string]any, error) {
+	if written := w.heads[objectID]; written != nil {
+		return written.status, written.payload, nil
+	}
+	current, err := r.headVersion(tx, class, objectID)
+	if err != nil {
+		return "", nil, err
+	}
+	return current.Status, current.Payload, nil
 }
 
 // headVersion reads an object's current version with full access to its

@@ -188,6 +188,8 @@ func (r *Register) buildRecordOps(tx *store.Tx, w *writeCtx, d recordDraft) ([]m
 
 	proj := r.projectionOps(d.class, w.tenant, d.objectID, d.status, w.at, stored.Clear)
 	ops = append(ops, proj)
+	written := d
+	w.heads[d.objectID] = &written
 	return ops, nil
 }
 
@@ -360,6 +362,9 @@ func (r *Register) ensureDEK(tx *store.Tx, w *writeCtx, scope, kind, subject str
 	if err != nil {
 		return zero, nil, err
 	}
+	if dek, ok := w.deks[scope]; ok {
+		return dek, nil, nil
+	}
 	if row != nil {
 		if row.Int("destroyed_at") != 0 {
 			return zero, nil, fmt.Errorf("the key for %s has been destroyed; this record cannot be rewritten", scope)
@@ -396,6 +401,7 @@ func (r *Register) ensureDEK(tx *store.Tx, w *writeCtx, scope, kind, subject str
 			"created_at": at, "destroyed_at": int64(0), "txid": model.TxIDPlaceholder,
 		},
 	}
+	w.deks[scope] = dek
 	return dek, []model.WriteOp{op}, nil
 }
 

@@ -703,12 +703,12 @@ func (r *Register) closeLinkOps(tx *store.Tx, w *writeCtx, e pack.Effect, ctx *t
 		return nil, fmt.Errorf("no open %s to close", class.Name)
 	}
 	target := row.Str("object_id")
-	current, err := r.headVersion(tx, class, target)
+	_, currentPayload, err := r.latestVersion(tx, w, class, target)
 	if err != nil {
 		return nil, err
 	}
 	payload := map[string]any{}
-	for k, v := range current.Payload {
+	for k, v := range currentPayload {
 		payload[k] = v
 	}
 	for _, k := range sortedKeys(e.Set) {
