@@ -545,14 +545,11 @@ func (r *Register) invitesNarrowed(tx *store.Tx, p *auth.Principal, role string,
 
 // issuedByParty says whether the caller's party issued an invitation.
 //
-// A party is the role an invitation was issued under, and, when the issuer
-// holds that role through an organisation, that organisation: two firms that
-// hold one role are two parties. So the caller is of the issuing party when
-// they act in that role and, where the issuer holds it through organisations,
-// belong to one of them. An issuer who no longer belongs to any, for a role
-// held only through organisations, is a party of one. The caller is also of
-// the party when they administer the organisation the invitation brings its
-// person into and the issuer belongs to it.
+// A party is the role an invitation was issued under, and the firm it was
+// issued for under that role: two firms that hold one role are two parties.
+// The caller acting in that role is of the party as sameFirmUnderRole says.
+// The caller is also of the party when they administer the organisation the
+// invitation brings its person into and the issuer belongs to it.
 //
 // The role is the issuing transaction's author's and the organisations are
 // read now, so invitations issued before this rule are covered too. It fills
@@ -566,7 +563,7 @@ func (r *Register) issuedByParty(tx *store.Tx, p *auth.Principal, row store.Row,
 		inv.IssuedUnder = issued.Str("author_role")
 	}
 	if inv.IssuedUnder != "" && inv.IssuedUnder == p.Acting {
-		same, err := r.sameFirmUnderRole(tx, p, inv.CreatedBy, inv.IssuedUnder)
+		same, err := r.sameFirmUnderRole(tx, p, inv, inv.IssuedUnder)
 		if err != nil || same {
 			return same, err
 		}
@@ -582,16 +579,33 @@ func (r *Register) issuedByParty(tx *store.Tx, p *auth.Principal, row store.Row,
 	return belongs, err
 }
 
-// sameFirmUnderRole says whether the caller, acting in role, is of the same
-// firm as issuer under it: the issuer themselves; for an issuer who holds
-// role through organisations, a member of one of them; for an issuer who
-// holds it in no organisation, anyone acting in it, unless the role is held
-// only through organisations, when there is no one but the issuer.
-func (r *Register) sameFirmUnderRole(tx *store.Tx, p *auth.Principal, issuer, role string) (bool, error) {
-	if p.Sub == issuer {
+// sameFirmUnderRole says whether the caller, acting in role, is of the firm
+// an invitation was issued for under it:
+//
+//   - the issuer is always of it;
+//   - an invitation into an organisation that holds the role is that
+//     organisation's: its members are of it, and no one else;
+//   - otherwise, when the issuer holds the role through organisations, the
+//     members of those organisations are;
+//   - otherwise, when the issuer holds the role by a grant of their own, a
+//     role held by a person, anyone acting in it is, as before firms;
+//   - otherwise, the issuer alone: one who has left the firm through which
+//     they held the role keeps their invitations to themselves.
+func (r *Register) sameFirmUnderRole(tx *store.Tx, p *auth.Principal, inv *Invite, role string) (bool, error) {
+	if p.Sub == inv.CreatedBy {
 		return true, nil
 	}
-	affs, err := r.affiliationsIn(tx, p.Tenant, issuer)
+	if inv.Organisation != "" {
+		held, err := r.organisationRolesIn(tx, p.Tenant, inv.Organisation)
+		if err != nil {
+			return false, err
+		}
+		if slices.Contains(held, role) {
+			belongs, _, err := r.affiliationIn(tx, p.Tenant, p.Sub, inv.Organisation)
+			return belongs, err
+		}
+	}
+	affs, err := r.affiliationsIn(tx, p.Tenant, inv.CreatedBy)
 	if err != nil {
 		return false, err
 	}
@@ -613,8 +627,9 @@ func (r *Register) sameFirmUnderRole(tx *store.Tx, p *auth.Principal, issuer, ro
 	if firms > 0 {
 		return false, nil
 	}
-	spec := r.pk.Model().Role(role)
-	return spec == nil || spec.Held != HeldByOrganisation, nil
+	granted, err := tx.QueryOne("SELECT role FROM `members` WHERE tenant = " + store.Lit(p.Tenant) +
+		" AND sub = " + store.Lit(inv.CreatedBy) + " AND role = " + store.Lit(role))
+	return granted != nil, err
 }
 
 // invitesThrough says whether a pack's invitation rule lets the caller

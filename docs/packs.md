@@ -280,15 +280,16 @@ not load.
 
 Each party sees the invitations it issued, and only those.
 `GET /api/v1/invites` lists, and `DELETE /api/v1/invites/{id}` withdraws,
-the invitations issued under the role the caller acts in, by its firm: when
-the issuer holds that role through an organisation, the party is the role
-in that organisation, so two firms holding one role are two parties and
-neither sees the other's invitations. A colleague in the same firm, acting
-in the role, sees and withdraws them. An issuer who holds the role in no
-organisation keeps the rule by role: a fleet operator sees what fleet
-operators issued, whoever it was for. An issuer who has left the firm
-through which they held a role held only through organisations is a party
-of one. The issuer's organisations are read when the list is asked for.
+the invitations issued under the role the caller acts in, for its firm, so
+two firms holding one role are two parties and neither sees the other's
+invitations. The issuer always sees their own. An invitation into an
+organisation that holds the role belongs to that organisation's current
+members acting in the role. Any other belongs to the members of the
+organisations through which the issuer holds the role; to everyone acting
+in it when the issuer holds it by a grant of their own (a fleet operator
+sees what fleet operators issued, whoever it was for); and otherwise to
+the issuer alone, as when they have left the firm through which they held
+it. Organisations are read when the list is asked for.
 An organisation's administrator also sees and withdraws the invitations its own people issued
 into the organisation, a fellow administrator's included; an invitation the
 operator issued into the fleet stays the operator's. The issuing role is the
