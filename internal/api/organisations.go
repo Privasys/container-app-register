@@ -3,6 +3,8 @@
 
 package api
 
+import "strings"
+
 // organisationMembers lists the people of an organisation, for its
 // administrators and for whoever manages the register's members.
 func (s *Server) organisationMembers(req *request) (any, error) {
@@ -37,6 +39,24 @@ func (s *Server) setOrganisationAdmin(req *request) (any, error) {
 		return nil, err
 	}
 	txn, err := req.reg.SetOrganisationAdmin(req.p, req.r.PathValue("key"), in.Sub, in.Admin, in.Reason)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"transaction": txn}, nil
+}
+
+// setOrganisationLevel gives a person of an organisation an access level,
+// or takes theirs away with an empty level.
+func (s *Server) setOrganisationLevel(req *request) (any, error) {
+	var in struct {
+		Sub    string `json:"sub"`
+		Level  string `json:"level"`
+		Reason string `json:"reason"`
+	}
+	if err := decode(req.r, &in); err != nil {
+		return nil, err
+	}
+	txn, err := req.reg.SetOrganisationLevel(req.p, req.r.PathValue("key"), in.Sub, strings.TrimSpace(in.Level), in.Reason)
 	if err != nil {
 		return nil, err
 	}

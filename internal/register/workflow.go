@@ -75,7 +75,7 @@ func (r *Register) Propose(p *auth.Principal, workflowName string, req ProposeRe
 		return nil, fmt.Errorf("no workflow named %q", workflowName)
 	}
 	if !p.CanOn(auth.PermPropose, workflowName) {
-		return nil, fmt.Errorf("%s may not propose %s", p.Acting, workflowName)
+		return nil, fmt.Errorf("%s may not propose %s", p.Refusal(), workflowName)
 	}
 	if !containsString(wf.ProposeRoles, p.Acting) {
 		return nil, fmt.Errorf("%s is not a proposing role for %s", p.Acting, workflowName)
@@ -355,7 +355,7 @@ func (r *Register) Decide(p *auth.Principal, taskID string, d Decision) (*Outcom
 			return fmt.Errorf("this register no longer declares workflow %q", task.Workflow)
 		}
 		if !p.CanOn(auth.PermApprove, wf.Name) || !containsString(wf.ApproveRoles, p.Acting) {
-			return fmt.Errorf("%s may not decide %s", p.Acting, wf.Name)
+			return fmt.Errorf("%s may not decide %s", p.Refusal(), wf.Name)
 		}
 		if wf.Independence && task.ProposerSub == p.Sub {
 			return fmt.Errorf("separation of duties: %s proposed this and may not also decide it", p.Sub)
@@ -406,7 +406,7 @@ func (r *Register) Return(p *auth.Principal, taskID, reason string) (*Outcome, e
 			return fmt.Errorf("this register no longer declares workflow %q", task.Workflow)
 		}
 		if !p.CanOn(auth.PermApprove, wf.Name) || !containsString(wf.ApproveRoles, p.Acting) {
-			return fmt.Errorf("%s may not decide %s", p.Acting, wf.Name)
+			return fmt.Errorf("%s may not decide %s", p.Refusal(), wf.Name)
 		}
 		if wf.Independence && task.ProposerSub == p.Sub {
 			return fmt.Errorf("separation of duties: %s proposed this and may not also decide it", p.Sub)

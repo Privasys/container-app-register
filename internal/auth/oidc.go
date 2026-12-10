@@ -41,7 +41,14 @@ type Identity struct {
 	// the subject, as opposed to Roles, which the identity provider
 	// asserted. The API layer fills it in from the member table.
 	Granted []string
-	Claims  map[string]any
+	// Level is the access level the person holds in their organisation,
+	// and Withheld the permissions it takes away from WithheldFrom, the
+	// roles they hold only through that organisation. The API layer fills
+	// them in with Granted; empty, nothing is withheld.
+	Level        string
+	Withheld     []string
+	WithheldFrom []string
+	Claims       map[string]any
 	// Assurance is how the person signed in, as the runtime reports it on
 	// a direct adopter name: "verified" when the wallet checked this
 	// enclave's attestation before signing in, "unverified" for a passkey

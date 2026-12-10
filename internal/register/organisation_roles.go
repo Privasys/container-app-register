@@ -203,6 +203,8 @@ func (r *Register) RemoveFromOrganisation(p *auth.Principal, organisation, sub, 
 			Refs:    organisationRefs(organisation),
 		}, []model.WriteOp{{
 			Table: "affiliations", Key: map[string]any{"tenant": p.Tenant, "sub": sub, "organisation": organisation}, Delete: true,
+		}, {
+			Table: "affiliation_levels", Key: map[string]any{"tenant": p.Tenant, "sub": sub, "organisation": organisation}, Delete: true,
 		}})
 		return err
 	})

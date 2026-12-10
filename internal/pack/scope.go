@@ -25,6 +25,15 @@ type Organisations struct {
 	// absent, none. The explorer and organisation_members read every
 	// organisation's.
 	History string `json:"history,omitempty"`
+	// Levels are the access levels an organisation's administrators give
+	// its people, each taking permissions away from the roles they hold
+	// through it. A person with no level keeps everything the
+	// organisation's roles give; an administrator does whatever their
+	// level.
+	Levels []Level `json:"levels,omitempty"`
+	// DefaultLevel is the level an invitation into an organisation gives
+	// when it names none. Empty, such a person joins with no level.
+	DefaultLevel string `json:"default_level,omitempty"`
 }
 
 // Who of an organisation's own people read its membership history.
