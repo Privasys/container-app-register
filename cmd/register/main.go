@@ -427,16 +427,22 @@ func (a *application) publishConfiguration(ctx context.Context, ck [32]byte) err
 }
 
 func (a *application) publishRoot(ctx context.Context) {
+	if err := a.republishRoot(ctx); err != nil {
+		a.log.Warn("could not publish the ledger root", "error", err)
+	}
+}
+
+// republishRoot installs the live ledger root on the leaf, saying whether it
+// could.
+func (a *application) republishRoot(ctx context.Context) error {
 	if a.manager == nil || a.reg == nil {
-		return
+		return nil
 	}
 	status, err := a.reg.Status()
 	if err != nil {
-		return
+		return err
 	}
-	if err := a.manager.PublishRoot(ctx, status.Root); err != nil {
-		a.log.Warn("could not publish the ledger root", "error", err)
-	}
+	return a.manager.PublishRoot(ctx, status.Root)
 }
 
 // checkpointLoop issues a checkpoint on a cadence. A quiet register

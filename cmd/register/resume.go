@@ -70,8 +70,9 @@ var resumePause = time.Second
 
 // resume tells the runtime a restored register is configured. The attested
 // values the register sets are in the runtime's memory, which a restart
-// empties, so they are published again first: the runtime lifts the gate
-// only once the certificate carries them. The runtime answers only once it
+// empties, so they are published again first, the configuration fingerprint
+// and the ledger root, each having succeeded in the same attempt: the gate is
+// lifted only once the certificate carries both. The runtime answers only once it
 // has finished loading the container, so the first attempts may fail; it
 // keeps trying for a few minutes.
 func (a *application) resume(ctx context.Context, pause time.Duration) {
@@ -79,9 +80,13 @@ func (a *application) resume(ctx context.Context, pause time.Duration) {
 		return // off the platform: there is no gate to lift
 	}
 	for attempt := 1; ; attempt++ {
+		// Both attested values, then the gate: a quiet register issues no
+		// scheduled checkpoint, so nothing else would publish the root again.
 		err := a.publishConfiguration(ctx, a.ck)
 		if err == nil {
-			a.publishRoot(ctx)
+			err = a.republishRoot(ctx)
+		}
+		if err == nil {
 			err = a.manager.ConfigComplete(ctx)
 		}
 		if err == nil {

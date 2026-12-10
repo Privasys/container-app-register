@@ -5,12 +5,14 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +21,7 @@ import (
 	"github.com/Privasys/container-app-register/internal/api"
 	"github.com/Privasys/container-app-register/internal/config"
 	"github.com/Privasys/container-app-register/internal/keys"
+	"github.com/Privasys/container-app-register/internal/platform"
 )
 
 // fakeManager records what the register asks of the platform's manager, in
@@ -29,6 +32,10 @@ type fakeManager struct {
 	mu       sync.Mutex
 	calls    []string
 	refusals int
+	// roots counts the ledger root's publications; the second, the first
+	// the resume makes after the one configuring makes, is refused, as a
+	// manager that fails part-way through an attempt does.
+	roots int
 }
 
 func newFakeManager(t *testing.T, refusals int) *fakeManager {
@@ -46,6 +53,14 @@ func newFakeManager(t *testing.T, refusals int) *fakeManager {
 				OID string `json:"oid"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.OID == platform.OIDLedgerRoot {
+				m.roots++
+			}
+			if body.OID == platform.OIDLedgerRoot && m.roots == 2 {
+				m.calls = append(m.calls, "extension "+body.OID+" refused")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			m.calls = append(m.calls, "extension "+body.OID)
 		case strings.HasSuffix(r.URL.Path, "/config-complete"):
 			if m.refusals > 0 {
@@ -186,13 +201,17 @@ func TestARestartedRegisterComesBackFromItsKeptConfiguration(t *testing.T) {
 		calls := manager.seen()
 		return len(calls) > 0 && calls[len(calls)-1] == "config-complete"
 	})
-	// The attested configuration was published before every attempt to
-	// lift the gate.
+	// Every attempt to lift the gate comes straight after both attested
+	// values were published in that attempt: the configuration fingerprint,
+	// then the ledger root. The refused root kept that attempt from lifting.
 	calls := manager.seen()
 	for i, c := range calls {
-		if strings.HasPrefix(c, "config-complete") && (i == 0 || !strings.HasPrefix(calls[i-1], "extension")) {
-			t.Errorf("the gate was asked to lift without the attested values just before: %v", calls)
+		if strings.HasPrefix(c, "config-complete") && (i < 2 || calls[i-2] != "extension "+platform.OIDConfiguration || calls[i-1] != "extension "+platform.OIDLedgerRoot) {
+			t.Errorf("the gate was asked to lift without both attested values just before: %v", calls)
 		}
+	}
+	if !slices.Contains(calls, "extension "+platform.OIDLedgerRoot+" refused") {
+		t.Errorf("the root was never refused, so the test proves nothing: %v", calls)
 	}
 }
 
@@ -221,10 +240,17 @@ func TestADeliveredKeyIsNeverKeptAndIsAskedForAgain(t *testing.T) {
 		t.Fatalf("after the restart: %v", h)
 	}
 
-	// The wrong key is refused; the right one, alone, brings it up with
-	// the kept tenant and pack.
+	// The wrong key is refused, and so is a call with none, which would
+	// open the store with the derived key; the right one, alone, brings it
+	// up with the kept tenant and pack.
 	if status, _ := configureOver(t, again, `{"commitment_key":"`+strings.Repeat("cd", 32)+`"}`); status == http.StatusOK {
 		t.Fatal("the wrong commitment key was accepted")
+	}
+	noKey := registerApp(t, dir, nil)
+	noKey.saved, _ = loadSaved(dir)
+	noKey.restore()
+	if status, out := configureOver(t, noKey, `{}`); status == http.StatusOK || !strings.Contains(fmt.Sprint(out), "commitment key does not match") {
+		t.Fatalf("a call without the delivered key: %d %v", status, out)
 	}
 	third := registerApp(t, dir, nil)
 	third.saved, _ = loadSaved(dir)
