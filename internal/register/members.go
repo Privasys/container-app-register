@@ -543,12 +543,20 @@ func (r *Register) invitesNarrowed(tx *store.Tx, p *auth.Principal, role string,
 	return !slices.ContainsFunc(held, func(h string) bool { return !p.ManagesRole(h) }), nil
 }
 
-// issuedByParty says whether the caller's party issued an invitation: it
-// was issued under the role the caller acts in, or the caller administers
-// the organisation it brings its person into and the person who issued it
-// belongs to that organisation. The role is the issuing transaction's
-// author's, so invitations issued before this rule are covered too. It
-// fills inv.IssuedUnder.
+// issuedByParty says whether the caller's party issued an invitation.
+//
+// A party is the role an invitation was issued under, and, when the issuer
+// holds that role through an organisation, that organisation: two firms that
+// hold one role are two parties. So the caller is of the issuing party when
+// they act in that role and, where the issuer holds it through organisations,
+// belong to one of them. An issuer who no longer belongs to any, for a role
+// held only through organisations, is a party of one. The caller is also of
+// the party when they administer the organisation the invitation brings its
+// person into and the issuer belongs to it.
+//
+// The role is the issuing transaction's author's and the organisations are
+// read now, so invitations issued before this rule are covered too. It fills
+// inv.IssuedUnder.
 func (r *Register) issuedByParty(tx *store.Tx, p *auth.Principal, row store.Row, inv *Invite) (bool, error) {
 	issued, err := tx.QueryOne("SELECT author_role FROM `transactions` WHERE txid = " + store.Lit(row.Str("txid")))
 	if err != nil {
@@ -558,7 +566,10 @@ func (r *Register) issuedByParty(tx *store.Tx, p *auth.Principal, row store.Row,
 		inv.IssuedUnder = issued.Str("author_role")
 	}
 	if inv.IssuedUnder != "" && inv.IssuedUnder == p.Acting {
-		return true, nil
+		same, err := r.sameFirmUnderRole(tx, p, inv.CreatedBy, inv.IssuedUnder)
+		if err != nil || same {
+			return same, err
+		}
 	}
 	if inv.Organisation == "" {
 		return false, nil
@@ -569,6 +580,41 @@ func (r *Register) issuedByParty(tx *store.Tx, p *auth.Principal, row store.Row,
 	}
 	belongs, _, err := r.affiliationIn(tx, p.Tenant, inv.CreatedBy, inv.Organisation)
 	return belongs, err
+}
+
+// sameFirmUnderRole says whether the caller, acting in role, is of the same
+// firm as issuer under it: the issuer themselves; for an issuer who holds
+// role through organisations, a member of one of them; for an issuer who
+// holds it in no organisation, anyone acting in it, unless the role is held
+// only through organisations, when there is no one but the issuer.
+func (r *Register) sameFirmUnderRole(tx *store.Tx, p *auth.Principal, issuer, role string) (bool, error) {
+	if p.Sub == issuer {
+		return true, nil
+	}
+	affs, err := r.affiliationsIn(tx, p.Tenant, issuer)
+	if err != nil {
+		return false, err
+	}
+	firms := 0
+	for _, a := range affs {
+		held, err := r.organisationRolesIn(tx, p.Tenant, a.Organisation)
+		if err != nil {
+			return false, err
+		}
+		if !slices.Contains(held, role) {
+			continue
+		}
+		firms++
+		belongs, _, err := r.affiliationIn(tx, p.Tenant, p.Sub, a.Organisation)
+		if err != nil || belongs {
+			return belongs, err
+		}
+	}
+	if firms > 0 {
+		return false, nil
+	}
+	spec := r.pk.Model().Role(role)
+	return spec == nil || spec.Held != HeldByOrganisation, nil
 }
 
 // invitesThrough says whether a pack's invitation rule lets the caller
