@@ -188,6 +188,7 @@ func (r *Register) buildRecordOps(tx *store.Tx, w *writeCtx, d recordDraft) ([]m
 
 	proj := r.projectionOps(d.class, w.tenant, d.objectID, d.status, w.at, stored.Clear)
 	ops = append(ops, proj)
+	w.prepared(d)
 	return ops, nil
 }
 
