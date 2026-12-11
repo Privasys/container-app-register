@@ -63,6 +63,13 @@ type shownDraft struct {
 	UpdatedByDisplay string `json:"updated_by_display,omitempty"`
 }
 
+// listedDraft is a draft in a list, whose summary is always present, empty
+// when the workflow names no properties or the draft has none of them yet.
+type listedDraft struct {
+	shownDraft
+	Summary map[string]any `json:"summary"`
+}
+
 // withNames names the authors of drafts the caller was already served.
 func withNames(req *request, list ...*drafts.Draft) ([]shownDraft, error) {
 	subs := make([]string, 0, 2*len(list))
@@ -89,7 +96,13 @@ func (s *Server) listDrafts(req *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	list, err := store.List(req.p.Tenant, owner)
+	pk := req.reg.Pack()
+	list, err := store.List(req.p.Tenant, owner, func(workflow string) []string {
+		if w := pk.Workflow(workflow); w != nil {
+			return w.DraftListFields
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +110,11 @@ func (s *Server) listDrafts(req *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"drafts": shown}, nil
+	listed := make([]listedDraft, len(shown))
+	for i, d := range shown {
+		listed[i] = listedDraft{shownDraft: d, Summary: d.Summary}
+	}
+	return map[string]any{"drafts": listed}, nil
 }
 
 func (s *Server) createDraft(req *request) (any, error) {
