@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/Privasys/container-app-register/internal/auth"
 )
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -32,6 +34,9 @@ func (s *Server) uploadDocument(req *request) (any, error) {
 	}
 	if req.p == nil {
 		return nil, errors.New("a document is uploaded by a member of the register")
+	}
+	if req.p.Withholds(auth.DenyUpload) {
+		return nil, fmt.Errorf("%s may not upload documents", req.p.Refusal())
 	}
 	if err := os.MkdirAll(s.Documents, 0o700); err != nil {
 		return nil, err

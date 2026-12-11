@@ -218,6 +218,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/organisations/{key}/members", s.wrap(s.organisationMembers))
 	mux.HandleFunc("GET /api/v1/organisations/{key}/history", s.wrap(s.organisationHistory))
 	mux.HandleFunc("POST /api/v1/organisations/{key}/admins", s.wrap(s.setOrganisationAdmin))
+	mux.HandleFunc("POST /api/v1/organisations/{key}/levels", s.wrap(s.setOrganisationLevel))
 	mux.HandleFunc("DELETE /api/v1/organisations/{key}/members/{sub}", s.wrap(s.removeFromOrganisation))
 	mux.HandleFunc("DELETE /api/v1/organisations/{key}/roles/{role}", s.wrap(s.withdrawOrganisationRole))
 	mux.HandleFunc("POST /api/v1/members", s.wrap(s.grantMember))
@@ -499,13 +500,8 @@ func (s *Server) identify(r *http.Request, reg *register.Register, verifier auth
 	if tenant == "" {
 		tenant = reg.Options().Tenant
 	}
-	granted, display, err := reg.GrantedRoles(tenant, id.Sub)
-	if err != nil {
+	if err := reg.FillIdentity(tenant, id); err != nil {
 		return nil, "", fmt.Errorf("membership lookup: %w", err)
-	}
-	id.Granted = granted
-	if id.Display == "" {
-		id.Display = display
 	}
 	return id, tenant, nil
 }
