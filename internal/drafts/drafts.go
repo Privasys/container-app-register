@@ -12,6 +12,12 @@
 //
 // A draft belongs to an owner: the person's organisation when they belong
 // to one, so a colleague can carry on with it, and otherwise the person.
+//
+// Colleagues may write one draft at once. Each top-level property of the
+// payload is a section with its own version, so a save that names the
+// sections it changes, and the versions it read them at, merges with a
+// colleague's save of other sections, and is refused only over a section
+// someone else saved meanwhile. Nothing is locked.
 package drafts
 
 import (
@@ -23,7 +29,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -33,6 +41,32 @@ const MaxPayload = 1 << 20
 
 // ErrConflict says the draft changed since the revision the writer read.
 var ErrConflict = errors.New("the draft was changed elsewhere since you opened it")
+
+// SectionConflict names a section saved by someone else since the writer
+// read it: who saved it, when, and the version it is at now.
+type SectionConflict struct {
+	Section   string `json:"section"`
+	Version   int    `json:"version"`
+	UpdatedBy string `json:"updated_by"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+// ConflictError lists the sections a save was refused over. It is an
+// ErrConflict.
+type ConflictError struct {
+	Sections []SectionConflict
+}
+
+func (e *ConflictError) Error() string {
+	names := make([]string, len(e.Sections))
+	for i, c := range e.Sections {
+		names[i] = c.Section
+	}
+	return fmt.Sprintf("%s: %s", ErrConflict, strings.Join(names, ", "))
+}
+
+// Is makes a ConflictError an ErrConflict.
+func (e *ConflictError) Is(target error) bool { return target == ErrConflict }
 
 // ErrNotFound says there is no such draft for this owner.
 var ErrNotFound = errors.New("no such draft")
@@ -55,6 +89,45 @@ type Draft struct {
 	UpdatedBy string `json:"updated_by"`
 	UpdatedAt int64  `json:"updated_at"`
 	Revision  int    `json:"revision"`
+	// Sections keeps, for each top-level property of the payload, the
+	// version it is at and who saved it last. A draft written before
+	// sections were kept has none: each of its sections is at version 0.
+	Sections map[string]Section `json:"sections,omitempty"`
+}
+
+// Section is where one top-level property of a draft's payload stands. A
+// property removed from the payload keeps its section, so a writer who
+// read it before it was removed is refused as over any other change.
+type Section struct {
+	Version   int    `json:"version"`
+	UpdatedBy string `json:"updated_by"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+// sectionVersion is the version a section is at; one never saved is at 0.
+func (d *Draft) sectionVersion(name string) int {
+	return d.Sections[name].Version
+}
+
+// put writes one section's value, or removes it when present is false,
+// and moves the section to a new version if that changed anything.
+func (d *Draft) put(name string, value any, present bool, author string, at int64) {
+	old, had := d.Payload[name]
+	if had == present && reflect.DeepEqual(old, value) {
+		return
+	}
+	if d.Payload == nil {
+		d.Payload = map[string]any{}
+	}
+	if present {
+		d.Payload[name] = value
+	} else {
+		delete(d.Payload, name)
+	}
+	if d.Sections == nil {
+		d.Sections = map[string]Section{}
+	}
+	d.Sections[name] = Section{Version: d.sectionVersion(name) + 1, UpdatedBy: author, UpdatedAt: at}
 }
 
 // Store keeps drafts in a directory, one file per draft, under a directory
@@ -142,6 +215,12 @@ func (s *Store) Create(tenant, owner, author, workflow, title, scheme string, pa
 		ID: hex.EncodeToString(raw), Owner: owner, Workflow: workflow, Title: title, Payload: payload, Scheme: scheme,
 		CreatedBy: author, CreatedAt: at, UpdatedBy: author, UpdatedAt: at, Revision: 1,
 	}
+	if len(payload) > 0 {
+		d.Sections = make(map[string]Section, len(payload))
+		for name := range payload {
+			d.Sections[name] = Section{Version: 1, UpdatedBy: author, UpdatedAt: at}
+		}
+	}
 	path, _ := s.path(tenant, owner, d.ID)
 	return d, s.write(path, d)
 }
@@ -158,7 +237,8 @@ func (s *Store) Get(tenant, owner, id string) (*Draft, error) {
 }
 
 // Save replaces a draft's title and payload, if it is still at the revision
-// the writer read; the answer is the draft at its new revision.
+// the writer read; the answer is the draft at its new revision. Each
+// section whose value changed moves to a new version.
 func (s *Store) Save(tenant, owner, author, id string, revision int, title string, payload map[string]any, evidence map[string]string) (*Draft, error) {
 	path, err := s.path(tenant, owner, id)
 	if err != nil {
@@ -173,11 +253,79 @@ func (s *Store) Save(tenant, owner, author, id string, revision int, title strin
 	if d.Revision != revision {
 		return d, ErrConflict
 	}
-	d.Title, d.Payload = title, payload
+	at := s.now().Unix()
+	for name := range d.Payload {
+		if _, kept := payload[name]; !kept {
+			d.put(name, nil, false, author, at)
+		}
+	}
+	for name, value := range payload {
+		d.put(name, value, true, author, at)
+	}
+	d.Title = title
 	if evidence != nil {
 		d.Evidence = evidence
 	}
-	d.UpdatedBy, d.UpdatedAt, d.Revision = author, s.now().Unix(), d.Revision+1
+	d.UpdatedBy, d.UpdatedAt, d.Revision = author, at, d.Revision+1
+	return d, s.write(path, d)
+}
+
+// SaveSections writes only the sections named in bases, each with the
+// version the writer read it at, and leaves the others as they are, so
+// colleagues saving different sections both succeed. A named section
+// absent from payload is removed. A section saved by someone else since
+// it was read is refused with a ConflictError, and nothing is written;
+// a section whose value the save leaves as it is now is not a conflict.
+// The title is replaced only when one is given.
+func (s *Store) SaveSections(tenant, owner, author, id string, bases map[string]int, title *string, payload map[string]any, evidence map[string]string) (*Draft, error) {
+	for name := range payload {
+		if _, ok := bases[name]; !ok {
+			return nil, fmt.Errorf("the payload holds %q, which is not among the sections saved", name)
+		}
+	}
+	path, err := s.path(tenant, owner, id)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.read(path)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(bases))
+	for name := range bases {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var conflicts []SectionConflict
+	for _, name := range names {
+		if d.sectionVersion(name) == bases[name] {
+			continue
+		}
+		old, had := d.Payload[name]
+		value, present := payload[name]
+		if had == present && reflect.DeepEqual(old, value) {
+			continue
+		}
+		sec := d.Sections[name]
+		conflicts = append(conflicts, SectionConflict{Section: name, Version: sec.Version, UpdatedBy: sec.UpdatedBy, UpdatedAt: sec.UpdatedAt})
+	}
+	if len(conflicts) > 0 {
+		return d, &ConflictError{Sections: conflicts}
+	}
+	at := s.now().Unix()
+	for _, name := range names {
+		value, present := payload[name]
+		d.put(name, value, present, author, at)
+	}
+	if title != nil {
+		d.Title = *title
+	}
+	if evidence != nil {
+		d.Evidence = evidence
+	}
+	d.UpdatedBy, d.UpdatedAt, d.Revision = author, at, d.Revision+1
 	return d, s.write(path, d)
 }
 

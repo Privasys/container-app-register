@@ -10,6 +10,7 @@ import (
 
 	"github.com/Privasys/container-app-register/internal/auth"
 	"github.com/Privasys/container-app-register/internal/drafts"
+	"github.com/Privasys/container-app-register/internal/register"
 )
 
 func TestADraftIsWrittenOverTimeAndSubmittedOnce(t *testing.T) {
@@ -110,5 +111,111 @@ func TestADraftNamesWhoStartedAndLastSavedIt(t *testing.T) {
 	status, out = call(t, ts, http.MethodGet, "/api/v1/drafts", "sub-clerk-2", "")
 	if status != http.StatusOK || len(out["drafts"].([]any)) != 0 {
 		t.Errorf("another clerk lists %d %v", status, out)
+	}
+}
+
+// Two colleagues of one firm write the same draft at once: saves of
+// different sections merge; a save over a section the other saved since is
+// refused with who saved it and when; a save by revision works as before.
+func TestColleaguesWritingOneDraftAreToldOnlyWhenTheirSectionsCross(t *testing.T) {
+	ts, srv, reg := newTestServerWith(t, func(p map[string]any) {
+		p["organisations"] = map[string]any{"class": "owner"}
+	})
+	srv.TrustSession = true
+	store, err := drafts.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Drafts = store
+	operator, err := reg.Pack().Model().Resolve(&auth.Identity{Sub: "sub-op", Roles: []string{"register:operator"}}, "gov", "operator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := reg.RecordOrganisation(operator, map[string]any{
+		"reference": "ORG-FIRM", "kind": "company", "country": "FR", "name": "A Firm",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for sub, name := range map[string]string{"sub-ana": "Ana North", "sub-rhys": "Rhys South"} {
+		inv, secret, err := reg.Invite(operator, register.InviteRequest{Role: "clerk", Organisation: "ORG-FIRM"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := reg.RedeemInvite("gov", sub, inv.ID, secret); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reg.SeeIdentity(sub, "", name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv.Ready(reg, auth.DevVerifier{})
+
+	status, out := call(t, ts, http.MethodPost, "/api/v1/drafts", "sub-ana",
+		`{"workflow":"register_owner","title":"A new owner","payload":{"kind":"company","name":"Dupont"}}`)
+	if status != http.StatusOK {
+		t.Fatalf("create: %d %v", status, out)
+	}
+	id := out["draft"].(map[string]any)["id"].(string)
+
+	// Both open it; the sections are served with their versions.
+	status, out = call(t, ts, http.MethodGet, "/api/v1/drafts/"+id, "sub-rhys", "")
+	sections, _ := out["draft"].(map[string]any)["sections"].(map[string]any)
+	if status != http.StatusOK || sections["name"].(map[string]any)["version"].(float64) != 1 ||
+		sections["name"].(map[string]any)["updated_by_display"] != "Ana North" {
+		t.Fatalf("a colleague reads the draft as %d %v", status, out)
+	}
+
+	// Different sections: both saves succeed, and merge.
+	if status, out := call(t, ts, http.MethodPut, "/api/v1/drafts/"+id, "sub-ana",
+		`{"sections":{"name":1},"payload":{"name":"Dupont Holdings"}}`); status != http.StatusOK {
+		t.Fatalf("ana's save: %d %v", status, out)
+	}
+	status, out = call(t, ts, http.MethodPut, "/api/v1/drafts/"+id, "sub-rhys",
+		`{"sections":{"country":0},"payload":{"country":"FR"}}`)
+	if status != http.StatusOK {
+		t.Fatalf("rhys's save: %d %v", status, out)
+	}
+	d := out["draft"].(map[string]any)
+	payload := d["payload"].(map[string]any)
+	if payload["name"] != "Dupont Holdings" || payload["country"] != "FR" || payload["kind"] != "company" || d["title"] != "A new owner" {
+		t.Errorf("the saves did not merge: %v", d)
+	}
+
+	// The same section: the second is refused, told who saved it and when,
+	// and served the draft as it now stands.
+	if status, out := call(t, ts, http.MethodPut, "/api/v1/drafts/"+id, "sub-rhys",
+		`{"sections":{"name":2},"payload":{"name":"Dupont SA"}}`); status != http.StatusOK {
+		t.Fatalf("rhys's second save: %d %v", status, out)
+	}
+	status, out = call(t, ts, http.MethodPut, "/api/v1/drafts/"+id, "sub-ana",
+		`{"sections":{"name":2},"payload":{"name":"Dupont Ltd"}}`)
+	if status != http.StatusConflict {
+		t.Fatalf("a save over a newer section answered %d %v", status, out)
+	}
+	conflicts, _ := out["conflicts"].([]any)
+	if len(conflicts) != 1 {
+		t.Fatalf("the refusal says %v", out)
+	}
+	c := conflicts[0].(map[string]any)
+	if c["section"] != "name" || c["updated_by"] != "sub-rhys" || c["updated_by_display"] != "Rhys South" ||
+		c["updated_at"] == nil || c["version"].(float64) != 3 {
+		t.Errorf("the conflict names %v", c)
+	}
+	if out["draft"].(map[string]any)["payload"].(map[string]any)["name"] != "Dupont SA" {
+		t.Errorf("the refusal serves %v", out["draft"])
+	}
+
+	// A save by revision alone replaces the whole draft as before, and a
+	// stale one is refused with who saved last.
+	revision := out["draft"].(map[string]any)["revision"].(float64)
+	if status, out := call(t, ts, http.MethodPut, "/api/v1/drafts/"+id, "sub-ana",
+		fmt.Sprintf(`{"revision":%d,"title":"Whole","payload":{"kind":"company"}}`, int(revision))); status != http.StatusOK ||
+		len(out["draft"].(map[string]any)["payload"].(map[string]any)) != 1 {
+		t.Fatalf("a whole save: %d %v", status, out)
+	}
+	status, out = call(t, ts, http.MethodPut, "/api/v1/drafts/"+id, "sub-rhys",
+		fmt.Sprintf(`{"revision":%d,"payload":{}}`, int(revision)))
+	if status != http.StatusConflict || out["updated_by_display"] != "Ana North" || out["conflicts"] != nil {
+		t.Errorf("a stale whole save answered %d %v", status, out)
 	}
 }
