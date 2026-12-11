@@ -595,6 +595,9 @@ func (r *Register) Task(p *auth.Principal, id string) (*model.Task, error) {
 				return fmt.Errorf("no proposal %s", id)
 			}
 		}
+		if task.Supersedes, err = supersededBy(tx, task.TxID); err != nil {
+			return err
+		}
 		if wf != nil {
 			ctx := r.templateContext(tx, p, task.ID, task.ObjectID, task.Payload)
 			blockers, reject, err := r.evaluateConditions(tx, wf, ctx)

@@ -24,8 +24,7 @@ type TaskFilter struct {
 type TaskSummary struct {
 	Links map[string]map[string]any `json:"links,omitempty"`
 	*model.Task
-	Related    map[string]any `json:"related,omitempty"`
-	Supersedes []string       `json:"supersedes,omitempty"`
+	Related map[string]any `json:"related,omitempty"`
 }
 
 type TaskPage struct {
@@ -116,12 +115,8 @@ func (r *Register) ListTaskPage(p *auth.Principal, f TaskFilter) (TaskPage, erro
 					continue
 				}
 			}
-			refs, err := tx.Query("SELECT target FROM tx_refs WHERE txid = " + store.Lit(task.TxID) + " AND ref_type = 'supersedes'")
-			if err != nil {
+			if entry.Supersedes, err = supersededBy(tx, task.TxID); err != nil {
 				return err
-			}
-			for _, ref := range refs {
-				entry.Supersedes = append(entry.Supersedes, ref.Str("target"))
 			}
 			page.Tasks = append(page.Tasks, entry)
 		}
@@ -193,6 +188,20 @@ func (r *Register) readProjection(tx *store.Tx, p *auth.Principal, className, id
 		if value := row[proj.Column]; value != nil {
 			out[proj.Column] = value
 		}
+	}
+	return out, nil
+}
+
+// supersededBy is the proposals the proposal filed in transaction txid
+// replaces: a filing made again in answer to one returned.
+func supersededBy(tx *store.Tx, txid string) ([]string, error) {
+	refs, err := tx.Query("SELECT target FROM tx_refs WHERE txid = " + store.Lit(txid) + " AND ref_type = 'supersedes'")
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, ref := range refs {
+		out = append(out, ref.Str("target"))
 	}
 	return out, nil
 }
