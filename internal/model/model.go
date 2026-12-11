@@ -319,6 +319,18 @@ type Task struct {
 	// decided and its key destroyed.
 	Redacted bool   `json:"redacted,omitempty"`
 	TxID     string `json:"txid,omitempty"`
+	// Presence names the other people who may decide the proposal and
+	// have it open now. It is shown only to those people, is kept in
+	// memory and never in the ledger, and reserves nothing.
+	Presence []Presence `json:"presence,omitempty"`
+}
+
+// Presence is one person who has a proposal open.
+type Presence struct {
+	Sub     string `json:"sub"`
+	Display string `json:"display"`
+	// Since is when they opened it, in Unix seconds.
+	Since int64 `json:"since"`
 }
 
 // Task states.

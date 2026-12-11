@@ -558,6 +558,7 @@ func (r *Register) Tasks(p *auth.Principal, state string, limit int) ([]*model.T
 			if err := r.openProposal(tx, p, task, row.Bytes("payload")); err != nil {
 				return err
 			}
+			r.showPresence(p, task)
 			out = append(out, task)
 		}
 		return nil
@@ -591,6 +592,7 @@ func (r *Register) Task(p *auth.Principal, id string) (*model.Task, error) {
 				task.Blockers = append(task.Blockers, reject)
 			}
 		}
+		r.showPresence(p, task)
 		out = task
 		return nil
 	})

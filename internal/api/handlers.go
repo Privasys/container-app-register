@@ -754,6 +754,17 @@ func (s *Server) returnTask(req *request) (any, error) {
 	return req.reg.Return(req.p, req.r.PathValue("id"), body.Reason)
 }
 
+// taskHeartbeat says the caller has a proposal open; the page sends one
+// every minute while it is.
+func (s *Server) taskHeartbeat(req *request) (any, error) {
+	return req.reg.Heartbeat(req.p, req.r.PathValue("id"))
+}
+
+// leaveTask says the caller has closed a proposal.
+func (s *Server) leaveTask(req *request) (any, error) {
+	return req.reg.LeaveTask(req.p, req.r.PathValue("id"))
+}
+
 func (s *Server) withdraw(req *request) (any, error) {
 	var body struct {
 		Reason string `json:"reason,omitempty"`
