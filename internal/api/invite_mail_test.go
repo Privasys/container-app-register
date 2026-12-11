@@ -6,11 +6,14 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 
 	"github.com/Privasys/container-app-register/internal/auth"
 	"github.com/Privasys/container-app-register/internal/mail"
+	"github.com/Privasys/container-app-register/internal/register"
 )
 
 // Without a sender an emailed invitation is refused before anything is
@@ -51,5 +54,27 @@ func TestConfigureNeverEchoesTheSecret(t *testing.T) {
 	}
 	if srv.Mailer.Load() != (*mail.Mailer)(nil) {
 		t.Error("no sender was stored here")
+	}
+}
+
+// Without a sender a reminder by hand is refused, and a reminder too soon
+// or one the sender refused answer as such.
+func TestAReminderByHandNeedsASender(t *testing.T) {
+	ts, srv, reg := newTestServer(t)
+	srv.TrustSession = true
+	if _, err := reg.BootstrapMember("sub-olga", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	srv.Ready(reg, auth.DevVerifier{})
+	_, out := call(t, ts, http.MethodPost, "/api/v1/invites", "sub-olga", `{"role":"operator"}`)
+	id := out["invite"].(map[string]any)["id"].(string)
+	if status, out := call(t, ts, http.MethodPost, "/api/v1/invites/"+id+"/remind", "sub-olga", ""); status != http.StatusBadRequest {
+		t.Errorf("no sender: %d %v", status, out)
+	}
+	if status, _ := classify(fmt.Errorf("invitation x was reminded less than a day ago: %w", register.ErrRemindedRecently)); status != http.StatusTooManyRequests {
+		t.Errorf("too soon answers %d", status)
+	}
+	if status, _ := classify(&register.ReminderNotSent{Err: errors.New("mail: graph answered 503")}); status != http.StatusBadGateway {
+		t.Errorf("refused by the sender answers %d", status)
 	}
 }

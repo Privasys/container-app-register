@@ -511,6 +511,23 @@ func (s *Server) InvitationEmail(reg *register.Register, inv *register.Invite, t
 	return out
 }
 
+// remindInvite reminds the person of an emailed invitation now, through
+// the sender the hourly reminder uses, and answers the invitation.
+func (s *Server) remindInvite(req *request) (any, error) {
+	mailer := s.Mailer.Load()
+	if mailer == nil {
+		return nil, errors.New("this register has no email sender configured; pass the link on instead")
+	}
+	ctx := context.WithoutCancel(req.r.Context())
+	inv, err := req.reg.RemindInvite(req.p, req.r.PathValue("id"), func(due register.InviteReminder) error {
+		return mailer.SendInvitation(ctx, s.InvitationEmail(req.reg, due.Invite, due.To, true))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"invite": inv}, nil
+}
+
 // revokeInvite withdraws an invitation. Why may be said in the query, as
 // for the register's other withdrawals, or in a JSON body.
 func (s *Server) revokeInvite(req *request) (any, error) {

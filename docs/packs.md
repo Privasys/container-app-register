@@ -318,6 +318,18 @@ carries `revoked_at`, `revoked_by` and `revoked_reason`, and
 carries the reason in its body and relates to `invite:<id>`. The reason is
 kept for good and cannot be erased: say why without naming anyone.
 Invitations withdrawn before these were kept carry none of them.
+An emailed invitation is reminded once by the register, a week after it was
+issued, if it is still open. The party that issued it may also remind the
+person by hand with `POST /api/v1/invites/{id}/remind`, while it is open and
+holds who it is for, at most once a day (the register's own reminder counts),
+and the register's own reminder is not sent after one by hand. The reminder
+goes through the same sender, an `invite.remind` transaction relates to
+`invite:<id>` and names who sent it, and the answer is `{"invite"}`. If the
+sender refuses, the call fails with its error (502) and nothing is recorded.
+Each emailed invitation carries `reminded_at`, when the person was last
+reminded, for whoever lists it. The register does not know whether an email
+arrived: undeliverable reports go to the sending mailbox, which it does not
+read.
 `GET /api/v1/organisations/{key}/members` carries each person's recorded
 name as `display`.
 

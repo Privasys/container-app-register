@@ -70,6 +70,9 @@ type Invite struct {
 	// it is finished the recipient is destroyed and To is absent.
 	Emailed bool          `json:"emailed,omitempty"`
 	To      *InviteeShown `json:"to,omitempty"`
+	// RemindedAt is when the person was last reminded of an emailed
+	// invitation, by the hourly pass or by hand; absent when never.
+	RemindedAt int64 `json:"reminded_at,omitempty"`
 	// IssuedUnder is the role the invitation was issued under; "system"
 	// for one the register issued itself.
 	IssuedUnder string `json:"issued_under,omitempty"`
@@ -869,39 +872,13 @@ func (r *Register) Invites(p *auth.Principal) ([]*Invite, error) {
 		}
 		out = make([]*Invite, 0, len(rows))
 		for _, row := range rows {
-			inv := r.decodeInvite(row)
-			if err := r.inviteOrganisationOf(tx, inv); err != nil {
-				return err
-			}
-			if err := r.inviteAppointmentOf(tx, inv); err != nil {
-				return err
-			}
-			if err := r.inviteRevocationOf(tx, inv); err != nil {
-				return err
-			}
-			ours, err := r.issuedByParty(tx, p, row, inv)
+			inv, ok, err := r.showInvite(tx, p, row, names)
 			if err != nil {
 				return err
 			}
-			if !ours && !p.Can(auth.PermInvitations) {
-				continue
+			if ok {
+				out = append(out, inv)
 			}
-			if err := r.inviteeOf(tx, inv); err != nil {
-				return err
-			}
-			if inv.Organisation != "" && inv.Status == "open" {
-				if inv.OrganisationRoles, err = r.organisationRolesIn(tx, p.Tenant, inv.Organisation); err != nil {
-					return err
-				}
-			}
-			if ours || p.PII {
-				inv.UsedByDisplay = names[inv.UsedBy]
-				inv.CreatedByDisplay = names[inv.CreatedBy]
-				inv.RevokedByDisplay = names[inv.RevokedBy]
-			} else {
-				inv.To = nil
-			}
-			out = append(out, inv)
 		}
 		return nil
 	})
@@ -910,6 +887,44 @@ func (r *Register) Invites(p *auth.Principal) ([]*Invite, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
 	return out, nil
+}
+
+// showInvite reads one invitation as the caller may see it, and says
+// whether they may see it at all, under the rule Invites describes.
+func (r *Register) showInvite(tx *store.Tx, p *auth.Principal, row store.Row, names map[string]string) (*Invite, bool, error) {
+	inv := r.decodeInvite(row)
+	if err := r.inviteOrganisationOf(tx, inv); err != nil {
+		return nil, false, err
+	}
+	if err := r.inviteAppointmentOf(tx, inv); err != nil {
+		return nil, false, err
+	}
+	if err := r.inviteRevocationOf(tx, inv); err != nil {
+		return nil, false, err
+	}
+	ours, err := r.issuedByParty(tx, p, row, inv)
+	if err != nil {
+		return nil, false, err
+	}
+	if !ours && !p.Can(auth.PermInvitations) {
+		return nil, false, nil
+	}
+	if err := r.inviteeOf(tx, inv); err != nil {
+		return nil, false, err
+	}
+	if inv.Organisation != "" && inv.Status == "open" {
+		if inv.OrganisationRoles, err = r.organisationRolesIn(tx, p.Tenant, inv.Organisation); err != nil {
+			return nil, false, err
+		}
+	}
+	if ours || p.PII {
+		inv.UsedByDisplay = names[inv.UsedBy]
+		inv.CreatedByDisplay = names[inv.CreatedBy]
+		inv.RevokedByDisplay = names[inv.RevokedBy]
+	} else {
+		inv.To = nil
+	}
+	return inv, true, nil
 }
 
 // RevokeInvite withdraws an invitation nobody has used, saying why when the

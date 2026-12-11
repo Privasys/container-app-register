@@ -5,9 +5,11 @@ package register
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/Privasys/container-app-register/internal/auth"
 	"github.com/Privasys/container-app-register/internal/byok"
 	"github.com/Privasys/container-app-register/internal/model"
 	"github.com/Privasys/container-app-register/internal/store"
@@ -133,6 +135,7 @@ func (r *Register) inviteeOf(tx *store.Tx, inv *Invite) error {
 		return err
 	}
 	inv.Emailed = true
+	inv.RemindedAt = row.Int("reminded_at")
 	if inv.Status != "open" {
 		return nil
 	}
@@ -231,4 +234,124 @@ func (r *Register) ForgetExpiredRecipients() (int, error) {
 		return nil
 	})
 	return n, err
+}
+
+// RemindEvery is how often the party that issued an emailed invitation
+// may remind the person of it by hand.
+const RemindEvery = 24 * time.Hour
+
+// ErrRemindedRecently refuses a reminder by hand within RemindEvery of
+// the last reminder, so the register cannot be used to write to someone
+// over and over.
+var ErrRemindedRecently = errors.New("reminded too recently")
+
+// ReminderNotSent is the sender's refusal of a reminder by hand. Nothing
+// is recorded when it is returned.
+type ReminderNotSent struct{ Err error }
+
+func (e *ReminderNotSent) Error() string { return "the reminder was not sent: " + e.Err.Error() }
+
+func (e *ReminderNotSent) Unwrap() error { return e.Err }
+
+// RemindInvite reminds the person of an emailed invitation now, by hand.
+// Only the party that issued it may, while it is open and its recipient
+// can be read, and at most once in RemindEvery, counting the hourly
+// reminder too. send writes the reminder; the register holds no sender of
+// its own. It is called outside the store's lock, and when it fails
+// nothing is recorded. Otherwise an invite.remind transaction names the
+// caller, and the invitation is answered as Invites would show it.
+func (r *Register) RemindInvite(p *auth.Principal, id string, send func(InviteReminder) error) (*Invite, error) {
+	if _, busy := r.reminding.LoadOrStore(id, struct{}{}); busy {
+		return nil, fmt.Errorf("invitation %s is being reminded already: %w", id, ErrRemindedRecently)
+	}
+	defer r.reminding.Delete(id)
+
+	var due InviteReminder
+	if err := r.st.Do(func(tx *store.Tx) error {
+		var err error
+		due, err = r.dueByHand(tx, p, id)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if err := send(due); err != nil {
+		return nil, &ReminderNotSent{Err: err}
+	}
+
+	names, err := r.profileNames()
+	if err != nil {
+		return nil, err
+	}
+	var shown *Invite
+	err = r.st.Do(func(tx *store.Tx) error {
+		// What was checked before the send is checked again: the
+		// invitation may have been accepted or withdrawn meanwhile.
+		if _, err := r.dueByHand(tx, p, id); err != nil {
+			return err
+		}
+		at := r.now()
+		if _, err := r.commit(tx, model.Envelope{
+			Kind: model.KindInviteRemind, Tenant: p.Tenant, Author: principalAuthor(p), Timestamp: at,
+			Message: clip("Remind the person invited by invitation "+id, model.MaxSummary),
+			Refs:    []model.Ref{inviteRef(id)},
+		}, []model.WriteOp{{
+			Table: "invite_recipients", Key: map[string]any{"id": id}, Values: map[string]any{"reminded_at": at},
+		}}); err != nil {
+			return err
+		}
+		row, err := tx.QueryOne("SELECT * FROM `invites` WHERE id = " + store.Lit(id))
+		if err != nil {
+			return err
+		}
+		shown, _, err = r.showInvite(tx, p, row, names)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return shown, nil
+}
+
+// dueByHand checks that the caller may remind the person of an invitation
+// now, and opens who it is for.
+func (r *Register) dueByHand(tx *store.Tx, p *auth.Principal, id string) (InviteReminder, error) {
+	var due InviteReminder
+	row, err := tx.QueryOne("SELECT * FROM `invites` WHERE id = " + store.Lit(id) +
+		" AND tenant = " + store.Lit(p.Tenant))
+	if err != nil {
+		return due, err
+	}
+	if row == nil {
+		return due, fmt.Errorf("no such invitation")
+	}
+	inv := r.decodeInvite(row)
+	if err := r.inviteOrganisationOf(tx, inv); err != nil {
+		return due, err
+	}
+	if ours, err := r.issuedByParty(tx, p, row, inv); err != nil {
+		return due, err
+	} else if !ours {
+		return due, fmt.Errorf("%s may not remind anyone of this invitation: another party issued it", p.Acting)
+	}
+	if inv.Status != "open" {
+		return due, fmt.Errorf("invitation %s is not awaiting anyone: it is %s", id, inv.Status)
+	}
+	recipient, err := tx.QueryOne("SELECT * FROM `invite_recipients` WHERE id = " + store.Lit(id))
+	if err != nil {
+		return due, err
+	}
+	if recipient == nil {
+		return due, fmt.Errorf("invitation %s was issued as a link, not sent by email: there is nobody to remind", id)
+	}
+	if last := recipient.Int("reminded_at"); last != 0 && r.now() < last+int64(RemindEvery.Seconds()) {
+		return due, fmt.Errorf("invitation %s was reminded less than a day ago: %w", id, ErrRemindedRecently)
+	}
+	to, readable, err := r.openRecipient(tx, recipient)
+	if err != nil {
+		return due, err
+	}
+	if !readable {
+		return due, fmt.Errorf("invitation %s no longer holds who it is for: there is nobody to remind", id)
+	}
+	return InviteReminder{Invite: inv, To: to}, nil
 }
