@@ -453,10 +453,49 @@ paths:
     get:
       tags: [Workflows]
       summary: One proposal, with any conditions currently blocking it
+      description: >-
+        For an approver of the proposal's workflow, presence lists the other
+        approvers who have it open (see the presence path); everyone else
+        sees none. The list entries carry it under the same rule.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
         "200": { description: OK }
+
+  /api/v1/tasks/{id}/presence:
+    put:
+      tags: [Workflows]
+      summary: Say you have a proposal open (a heartbeat)
+      description: >-
+        The page sends one every minute while the proposal is open. The
+        caller is then shown, in presence on the proposal and on the list, to
+        the workflow's other approvers until two minutes after the last
+        heartbeat. Only an approver of the workflow may send one. It is kept
+        in memory and never in the ledger, a restart forgets it, and it
+        reserves nothing: anyone who may decide the proposal still can.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Who else has it open
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskPresence" }
+        "403": { description: Not an approver of the workflow }
+        "404": { description: No such proposal }
+    delete:
+      tags: [Workflows]
+      summary: Say you have closed a proposal
+      description: The caller stops being shown at once, rather than two minutes after their last heartbeat.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Who else has it open (empty for anyone but an approver)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskPresence" }
+        "404": { description: No such proposal }
 
   /api/v1/tasks/{id}/accept:
     post:
@@ -831,6 +870,21 @@ components:
       properties:
         type: { type: string, enum: [corrects, supersedes, approves, relates] }
         target: { type: string }
+
+    Presence:
+      type: object
+      properties:
+        sub: { type: string }
+        display: { type: string }
+        since: { type: integer, description: When they opened it, Unix seconds }
+
+    TaskPresence:
+      type: object
+      properties:
+        presence:
+          type: array
+          items: { $ref: "#/components/schemas/Presence" }
+          description: The other approvers with the proposal open, earliest first; never the caller.
 
     Proposal:
       type: object
