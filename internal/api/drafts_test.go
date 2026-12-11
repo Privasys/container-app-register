@@ -112,3 +112,35 @@ func TestADraftNamesWhoStartedAndLastSavedIt(t *testing.T) {
 		t.Errorf("another clerk lists %d %v", status, out)
 	}
 }
+
+// A page of drafts may hold several workflows, as a page of tasks does.
+func TestAPageOfDraftsHoldsEveryWorkflowAskedFor(t *testing.T) {
+	ts, srv, reg := newTestServer(t)
+	srv.TrustSession = true
+	store, err := drafts.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Drafts = store
+	if _, err := reg.BootstrapMember("sub-clerk", "clerk"); err != nil {
+		t.Fatal(err)
+	}
+	srv.Ready(reg, auth.DevVerifier{})
+	for _, workflow := range []string{"register_owner", "first_registration", "scrappage"} {
+		if status, out := call(t, ts, http.MethodPost, "/api/v1/drafts", "sub-clerk", `{"workflow":"`+workflow+`","payload":{}}`); status != http.StatusOK {
+			t.Fatalf("create %s: %d %v", workflow, status, out)
+		}
+	}
+	status, out := call(t, ts, http.MethodGet, "/api/v1/drafts?paged=true&include_payload=true&workflow=register_owner&workflow=first_registration", "sub-clerk", "")
+	if status != http.StatusOK || out["total"].(float64) != 2 {
+		t.Fatalf("paged: %d %v", status, out)
+	}
+	for _, d := range out["drafts"].([]any) {
+		if w := d.(map[string]any)["workflow"]; w != "register_owner" && w != "first_registration" {
+			t.Errorf("a %v draft was listed", w)
+		}
+	}
+	if status, _ := call(t, ts, http.MethodGet, "/api/v1/drafts?paged=true&workflow=register_owner&workflow=flag_stolen", "sub-clerk", ""); status != http.StatusForbidden {
+		t.Errorf("a workflow the clerk may not draft was listed: %d", status)
+	}
+}

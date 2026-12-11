@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -216,14 +217,16 @@ func (s *Store) Delete(tenant, owner, id string) error {
 
 // List returns an owner's drafts without their payloads, newest first.
 func (s *Store) List(tenant, owner string) ([]*Draft, error) {
-	return s.list(tenant, owner, "", false)
+	return s.list(tenant, owner, nil, false)
 }
 
-func (s *Store) ListForWorkflow(tenant, owner, workflow string, includePayload bool) ([]*Draft, error) {
-	return s.list(tenant, owner, workflow, includePayload)
+// ListForWorkflows returns an owner's drafts of the given workflows, newest
+// first, with their payloads if asked.
+func (s *Store) ListForWorkflows(tenant, owner string, workflows []string, includePayload bool) ([]*Draft, error) {
+	return s.list(tenant, owner, workflows, includePayload)
 }
 
-func (s *Store) list(tenant, owner, workflow string, includePayload bool) ([]*Draft, error) {
+func (s *Store) list(tenant, owner string, workflows []string, includePayload bool) ([]*Draft, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entries, err := os.ReadDir(s.ownerDir(tenant, owner))
@@ -242,7 +245,7 @@ func (s *Store) list(tenant, owner, workflow string, includePayload bool) ([]*Dr
 		if err != nil {
 			continue
 		}
-		if workflow != "" && d.Workflow != workflow {
+		if len(workflows) > 0 && !slices.Contains(workflows, d.Workflow) {
 			continue
 		}
 		if !includePayload {

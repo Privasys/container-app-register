@@ -91,17 +91,19 @@ func (s *Server) listDrafts(req *request) (any, error) {
 		return nil, err
 	}
 	paged := boolParam(req.r, "paged")
-	workflow := ""
+	var workflows []string
 	if paged {
-		workflow = req.r.URL.Query().Get("workflow")
-		if workflow == "" {
+		workflows = req.r.URL.Query()["workflow"]
+		if len(workflows) == 0 {
 			return nil, errors.New("a workflow is required for draft paging")
 		}
-		if err := mayDraft(req, workflow); err != nil {
-			return nil, err
+		for _, workflow := range workflows {
+			if err := mayDraft(req, workflow); err != nil {
+				return nil, err
+			}
 		}
 	}
-	list, err := store.ListForWorkflow(req.p.Tenant, owner, workflow, paged && boolParam(req.r, "include_payload"))
+	list, err := store.ListForWorkflows(req.p.Tenant, owner, workflows, paged && boolParam(req.r, "include_payload"))
 	if err != nil {
 		return nil, err
 	}
