@@ -431,6 +431,7 @@ image's declaration covers only the console.
 | `POST /api/v1/workflows/{name}/propose` | start a workflow |
 | `POST /api/v1/tasks/{id}/decide` | approve or reject |
 | `POST /api/v1/tasks/{id}/return` | send back to the proposer for more information |
+| `PUT /api/v1/tasks/{id}/presence` | say you have a proposal open, every minute while it is; its other approvers see you in `presence` until two minutes after the last (`DELETE` to leave at once). In memory only, and it blocks no one |
 | `GET /api/v1/documents/{digest}?task=` | a document, through the proposal that names it |
 | `GET /public/v1/{class}`, `GET /public/v1/{class}/{key}` | the public reader: no sign-in, only the fields a pack marks `x-register.public` |
 | `GET /id/{property}/{value}` | an identifier the register assigns: 303 to its record page (the site's `records`); another case or missing hyphens redirect to its written form; wrong check digits are 400 |
