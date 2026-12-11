@@ -318,6 +318,16 @@ carries `revoked_at`, `revoked_by` and `revoked_reason`, and
 carries the reason in its body and relates to `invite:<id>`. The reason is
 kept for good and cannot be erased: say why without naming anyone.
 Invitations withdrawn before these were kept carry none of them.
+
+`POST /api/v1/invites` takes an optional `renews`, the id of an invitation
+the new one replaces. The caller's party must have issued it, under the
+rule above; nobody may have used it; and the new invitation must be for the
+same organisation, role and appointment. If it is still open it is
+withdrawn in the same transaction, its `revoked_reason` naming the renewal.
+The new invitation carries `renews`, the old one `renewed_by`, and the
+renewal's transaction relates to `invite:<old id>` as well as its own. An
+invitation is renewed once: renewing it again is refused, so renew the
+renewal instead.
 `GET /api/v1/organisations/{key}/members` carries each person's recorded
 name as `display`.
 
