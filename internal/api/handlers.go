@@ -293,7 +293,8 @@ func (s *Server) status(req *request) (any, error) {
 func (s *Server) me(req *request) (any, error) {
 	pk := req.reg.Pack()
 	out := map[string]any{
-		"sub": req.id.Sub, "display": req.id.Display, "tenant": req.tenant,
+		"sub": req.id.Sub, "display": req.id.Display, "tenant": req.tenant, "work_api": 2,
+		"history_api": 1,
 		"register": map[string]any{
 			"name": req.reg.Options().Name, "pack": pk.Name, "title": pk.Title,
 		},
@@ -321,6 +322,7 @@ func (s *Server) me(req *request) (any, error) {
 	out["status"] = "member"
 	out["principal"] = req.p
 	out["permissions"] = req.p.Permissions()
+	out["private_record_search"] = req.reg.PrivateSearchClasses(req.p)
 	// The external sources this person may bring records in from, so a
 	// screen can offer the action; the register checks it again on use.
 	imports := []string{}
@@ -652,11 +654,26 @@ func (s *Server) listRecords(req *request) (any, error) {
 		Class:  q.Get("class"),
 		Status: q.Get("status"),
 		Search: q.Get("q"),
+		Text:   q.Get("text"), TextColumns: q["text_column"],
 		Order:  q.Get("order"),
 		Desc:   boolParam(req.r, "desc"),
 		Limit:  intParam(req.r, "limit", 50),
 		Offset: intParam(req.r, "offset", 0),
 		Match:  matchParams(q),
+	}
+	if boolParam(req.r, "paged") {
+		links, err := register.ParseProjectionLinks(q["link"])
+		if err != nil {
+			return nil, err
+		}
+		records, total, err := req.reg.ListObjectsWithCount(req.p, filter)
+		if err != nil {
+			return nil, err
+		}
+		if err := req.reg.LinkObjectSummaries(req.p, records, links); err != nil {
+			return nil, err
+		}
+		return map[string]any{"records": records, "count": len(records), "total": total}, nil
 	}
 	records, err := req.reg.ListObjects(req.p, filter)
 	if err != nil {
@@ -681,6 +698,14 @@ func (s *Server) getRecord(req *request) (any, error) {
 	return req.reg.GetObject(req.p, req.r.PathValue("id"))
 }
 
+func (s *Server) searchPrivateRecords(req *request) (any, error) {
+	var filter register.PrivateSearchFilter
+	if err := decode(req.r, &filter); err != nil {
+		return nil, err
+	}
+	return req.reg.SearchPrivate(req.r.Context(), req.p, filter)
+}
+
 func (s *Server) getRecordVersion(req *request) (any, error) {
 	version, err := strconv.ParseUint(req.r.PathValue("version"), 10, 64)
 	if err != nil {
@@ -690,6 +715,26 @@ func (s *Server) getRecordVersion(req *request) (any, error) {
 }
 
 func (s *Server) recordHistory(req *request) (any, error) {
+	q := req.r.URL.Query()
+	if boolParam(req.r, "paged") || q.Has("before") || q.Has("version") {
+		filter := register.HistoryFilter{Limit: intParam(req.r, "limit", 25)}
+		if q.Has("before") && q.Has("version") {
+			return nil, fmt.Errorf("choose either before or version")
+		}
+		for _, param := range []struct {
+			name string
+			to   *uint64
+		}{{"before", &filter.Before}, {"version", &filter.Version}} {
+			if q.Has(param.name) {
+				value, err := strconv.ParseUint(q.Get(param.name), 10, 64)
+				if err != nil || value == 0 {
+					return nil, fmt.Errorf("%s must be a positive whole number", param.name)
+				}
+				*param.to = value
+			}
+		}
+		return req.reg.PagedHistory(req.p, req.r.PathValue("id"), filter)
+	}
 	entries, err := req.reg.History(req.p, req.r.PathValue("id"))
 	if err != nil {
 		return nil, err
@@ -700,7 +745,22 @@ func (s *Server) recordHistory(req *request) (any, error) {
 // -- workflows -------------------------------------------------------------
 
 func (s *Server) listTasks(req *request) (any, error) {
-	tasks, err := req.reg.Tasks(req.p, req.r.URL.Query().Get("state"), intParam(req.r, "limit", 50))
+	q := req.r.URL.Query()
+	if boolParam(req.r, "resumable") {
+		return req.reg.ListFilingWork(req.p, q["workflow"], boolParam(req.r, "include_waiting"), intParam(req.r, "offset", 0), intParam(req.r, "limit", 50))
+	}
+	if boolParam(req.r, "paged") {
+		links, err := register.ParseProjectionLinks(q["link"])
+		if err != nil {
+			return nil, err
+		}
+		return req.reg.ListTaskPage(req.p, register.TaskFilter{
+			Links: links, States: q["state"], Workflows: q["workflow"], Search: q.Get("search"), SearchFields: q["search_field"],
+			Order: q.Get("order"), RelatedClass: q.Get("related_class"), RelatedField: q.Get("related_field"),
+			Mine: boolParam(req.r, "mine"), Limit: intParam(req.r, "limit", 50), Offset: intParam(req.r, "offset", 0),
+		})
+	}
+	tasks, err := req.reg.Tasks(req.p, q.Get("state"), intParam(req.r, "limit", 50))
 	if err != nil {
 		return nil, err
 	}
@@ -714,6 +774,9 @@ func (s *Server) myWorkCounts(req *request) (any, error) {
 }
 
 func (s *Server) getTask(req *request) (any, error) {
+	if boolParam(req.r, "resumable") {
+		return req.reg.ResumableTask(req.p, req.r.PathValue("id"))
+	}
 	return req.reg.Task(req.p, req.r.PathValue("id"))
 }
 
@@ -768,17 +831,32 @@ func (s *Server) withdraw(req *request) (any, error) {
 
 func (s *Server) log_(req *request) (any, error) {
 	q := req.r.URL.Query()
-	entries, err := req.reg.Log(req.p, register.LogFilter{
+	filter := register.LogFilter{
 		Class: q.Get("class"), ObjectID: q.Get("object_id"),
 		Author: q.Get("author"), Role: q.Get("role"), Kind: q.Get("kind"),
 		RefType: q.Get("ref_type"), Target: q.Get("target"),
 		From: int64Param(req.r, "from"), To: int64Param(req.r, "to"),
 		Limit: intParam(req.r, "limit", 50), Offset: intParam(req.r, "offset", 0),
-	})
+	}
+	if boolParam(req.r, "paged") {
+		filter.Roles, filter.Kinds = q["role"], q["kind"]
+		filter.Role, filter.Kind = "", ""
+		filter.At = uint64(max(0, int64Param(req.r, "at")))
+		filter.Before = uint64(max(0, int64Param(req.r, "before")))
+		page, err := req.reg.ListLogPage(req.p, filter, boolParam(req.r, "summary"))
+		if err != nil {
+			return nil, err
+		}
+		actors, err := req.reg.Actors(req.p, page.Transactions)
+		return struct {
+			register.LogPage
+			Actors map[string]*register.Actor `json:"actors,omitempty"`
+		}{page, actors}, err
+	}
+	entries, err := req.reg.Log(req.p, filter)
 	if err != nil {
 		return nil, err
 	}
-	// Who made each change, for a role that sees actors.
 	actors, err := req.reg.Actors(req.p, entries)
 	if err != nil {
 		return nil, err

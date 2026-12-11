@@ -319,6 +319,9 @@ type Task struct {
 	// decided and its key destroyed.
 	Redacted bool   `json:"redacted,omitempty"`
 	TxID     string `json:"txid,omitempty"`
+	// Supersedes names the returned proposals this one was filed again
+	// in answer to.
+	Supersedes []string `json:"supersedes,omitempty"`
 }
 
 // Task states.

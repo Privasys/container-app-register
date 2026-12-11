@@ -78,6 +78,7 @@ cadence is a poor fit for that promise.
 | Field | |
 | --- | --- |
 | `pii` | Personal data. Encrypted under the class's data-encryption key, redacted for roles without clearance, and destroyed by an erasure. |
+| `private_search` | Allow partial matching on one top-level encrypted string per class through `POST /api/v1/records/search`. The field stays outside projections, and the acting role needs both read and personal-data clearance. |
 | `queryable` | Projected into the class's query table so SQL can filter, sort and count on it. |
 | `indexed` | A secondary index on the projected column. |
 | `unique` | A unique index, and a core-level check that gives a readable error before the constraint fires. |

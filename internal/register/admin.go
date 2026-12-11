@@ -580,6 +580,24 @@ func (r *Register) Task(p *auth.Principal, id string) (*model.Task, error) {
 			return fmt.Errorf("no proposal %s", id)
 		}
 		wf := r.pk.Workflow(task.Workflow)
+		if task.ProposerSub != p.Sub && task.Counterparty != p.Sub && !p.Can(auth.PermExplorer) &&
+			(wf == nil || !p.CanOn(auth.PermApprove, wf.Name) || !containsString(wf.ApproveRoles, p.Acting)) {
+			// A colleague of the organisation that filed it reads it too,
+			// on the rule that lets them resume it once returned.
+			row, err := tx.QueryOne("SELECT * FROM tasks WHERE tenant = " + store.Lit(p.Tenant) + " AND id = " + store.Lit(id))
+			if err != nil {
+				return err
+			}
+			if row == nil {
+				return fmt.Errorf("no proposal %s", id)
+			}
+			if _, err := r.checkFilingAccess(tx, p, row); err != nil {
+				return fmt.Errorf("no proposal %s", id)
+			}
+		}
+		if task.Supersedes, err = supersededBy(tx, task.TxID); err != nil {
+			return err
+		}
 		if wf != nil {
 			ctx := r.templateContext(tx, p, task.ID, task.ObjectID, task.Payload)
 			blockers, reject, err := r.evaluateConditions(tx, wf, ctx)

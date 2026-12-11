@@ -68,6 +68,8 @@ type FieldRules struct {
 	// record's data-encryption key and redacted for roles that are not
 	// cleared to see it.
 	PII bool `json:"pii,omitempty"`
+	// PrivateSearch permits this encrypted text field to match a scoped search.
+	PrivateSearch bool `json:"private_search,omitempty"`
 	// Queryable projects the field into the class's query table so SQL
 	// can filter, sort and count on it.
 	Queryable bool `json:"queryable,omitempty"`

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Privasys/container-app-register/internal/auth"
 	"github.com/Privasys/container-app-register/internal/checkpoint"
@@ -42,12 +43,24 @@ type ListFilter struct {
 // ObjectSummary is a record's head, without its payload.
 type ObjectSummary struct {
 	model.Object
-	Projection map[string]any `json:"projection,omitempty"`
+	Projection map[string]any            `json:"projection,omitempty"`
+	Links      map[string]map[string]any `json:"links,omitempty"`
 }
 
 // ListObjects returns the head of every record of a class matching the
 // filter.
 func (r *Register) ListObjects(p *auth.Principal, f ListFilter) ([]ObjectSummary, error) {
+	return r.listObjects(p, f, nil)
+}
+
+// ListObjectsWithCount returns the total for the caller's filtered scope.
+func (r *Register) ListObjectsWithCount(p *auth.Principal, f ListFilter) ([]ObjectSummary, int, error) {
+	var total int
+	rows, err := r.listObjects(p, f, &total)
+	return rows, total, err
+}
+
+func (r *Register) listObjects(p *auth.Principal, f ListFilter, total *int) ([]ObjectSummary, error) {
 	class := r.pk.Class(f.Class)
 	if class == nil {
 		return nil, fmt.Errorf("no class named %q", f.Class)
@@ -69,6 +82,9 @@ func (r *Register) ListObjects(p *auth.Principal, f ListFilter) ([]ObjectSummary
 		indexed = false
 	}
 	scoped := len(r.pk.ScopesFor(class.Name, p.Acting)) > 0
+	if total != nil && scoped {
+		indexed = false
+	}
 	// joined says whether a condition or the order reads the query table;
 	// selective says whether SQL serves the listing.
 	joined, selective := false, !indexed
@@ -127,7 +143,7 @@ func (r *Register) ListObjects(p *auth.Principal, f ListFilter) ([]ObjectSummary
 		if !projections[f.Order] {
 			return nil, fmt.Errorf("%s is not a sortable property of %s", f.Order, class.Name)
 		}
-		orderBy = []string{"q." + store.Ident(f.Order)}
+		orderBy = []string{"q." + store.Ident(f.Order), "o.id"}
 		joined, selective = true, true
 	}
 	for i := range orderBy {
@@ -151,7 +167,19 @@ func (r *Register) ListObjects(p *auth.Principal, f ListFilter) ([]ObjectSummary
 			}
 			clauses = append(clauses, "("+strings.Join(ors, " OR ")+")")
 		}
-		return r.listPage(class, projections, strings.Join(clauses, " AND "), order, joined, limit, offset)
+		where := strings.Join(clauses, " AND ")
+		if total != nil {
+			from := "`objects` AS o"
+			if joined {
+				from += " JOIN " + store.Ident(class.QueryTable()) + " AS q ON q.object_id = o.id AND q.tenant = o.tenant"
+			}
+			rows, err := r.st.Query("SELECT COUNT(*) AS n FROM " + from + " WHERE " + where)
+			if err != nil {
+				return nil, err
+			}
+			*total = int(rows[0].Int("n"))
+		}
+		return r.listPage(class, projections, where, order, joined, limit, offset)
 	}
 
 	// Otherwise the listing index gives the candidates in order, already
@@ -166,6 +194,9 @@ func (r *Register) ListObjects(p *auth.Principal, f ListFilter) ([]ObjectSummary
 	// table. The scope is a boundary, so each record served is checked
 	// against it again, from the record itself: a stale index can drop a
 	// record from a page, never show one outside the scope.
+	if total != nil {
+		*total = len(candidates)
+	}
 	out := []ObjectSummary{}
 	for start := offset; start < len(candidates) && len(out) < limit; {
 		ids := candidates[start:min(start+limit-len(out), len(candidates))]
@@ -357,11 +388,34 @@ type HistoryEntry struct {
 	// ProposerActor is who proposed what the change approved, for a role
 	// that sees actors: the person who filed, beside the one who decided.
 	ProposerActor *Actor `json:"proposer_actor,omitempty"`
+	OlderVersion  uint64 `json:"older_version,omitempty"`
+}
+
+type HistoryFilter struct {
+	Before  uint64
+	Version uint64
+	Limit   int
+}
+
+type HistoryPage struct {
+	History    []HistoryEntry `json:"history"`
+	Count      int            `json:"count"`
+	NextBefore uint64         `json:"next_before,omitempty"`
 }
 
 // History returns a record's whole timeline, newest first.
 func (r *Register) History(p *auth.Principal, objectID string) ([]HistoryEntry, error) {
-	var out []HistoryEntry
+	page, err := r.history(p, objectID, nil)
+	return page.History, err
+}
+
+// PagedHistory reads a bounded range or one selected version.
+func (r *Register) PagedHistory(p *auth.Principal, objectID string, filter HistoryFilter) (HistoryPage, error) {
+	return r.history(p, objectID, &filter)
+}
+
+func (r *Register) history(p *auth.Principal, objectID string, filter *HistoryFilter) (HistoryPage, error) {
+	var out HistoryPage
 	err := r.st.Do(func(tx *store.Tx) error {
 		row, err := r.objectRow(tx, p.Tenant, objectID)
 		if err != nil {
@@ -374,14 +428,43 @@ func (r *Register) History(p *auth.Principal, objectID string) ([]HistoryEntry, 
 		if err := r.checkScope(tx, p, class, objectID); err != nil {
 			return err
 		}
-		versions, err := tx.Query("SELECT * FROM `record_versions` WHERE object_id = " +
-			store.Lit(objectID) + " ORDER BY version DESC")
+		where := "object_id = " + store.Lit(objectID)
+		limit := ""
+		size := 0
+		if filter != nil {
+			out.History = []HistoryEntry{}
+			size = min(clampLimit(filter.Limit), 100)
+			switch {
+			case filter.Version != 0:
+				where += " AND version <= " + store.Lit(filter.Version)
+				size = 1
+			case filter.Before != 0:
+				where += " AND version < " + store.Lit(filter.Before)
+			}
+			// One predecessor supplies the last visible diff.
+			limit = fmt.Sprintf(" LIMIT %d", size+1)
+		}
+		versions, err := tx.Query("SELECT * FROM `record_versions` WHERE " + where + " ORDER BY version DESC" + limit)
 		if err != nil {
 			return err
 		}
+		if filter != nil && filter.Version != 0 && (len(versions) == 0 || versions[0].Uint("version") != filter.Version) {
+			return nil
+		}
 		var previous *model.RecordVersion
-		entries := make([]HistoryEntry, 0, len(versions))
-		for i := len(versions) - 1; i >= 0; i-- {
+		last := len(versions) - 1
+		if size > 0 && len(versions) > size {
+			previous, err = r.readVersion(tx, p, class, versions[last])
+			if err != nil {
+				return err
+			}
+			last--
+			if filter.Version == 0 {
+				out.NextBefore = versions[last].Uint("version")
+			}
+		}
+		entries := make([]HistoryEntry, 0, last+1)
+		for i := last; i >= 0; i-- {
 			v, err := r.readVersion(tx, p, class, versions[i])
 			if err != nil {
 				return err
@@ -389,6 +472,9 @@ func (r *Register) History(p *auth.Principal, objectID string) ([]HistoryEntry, 
 			entry := HistoryEntry{Version: v}
 			if previous != nil {
 				entry.Diff = diffPayloads(previous, v)
+				if filter != nil {
+					entry.OlderVersion = previous.Version
+				}
 			}
 			if txn, err := r.transactionByID(tx, v.TxID); err == nil && txn != nil {
 				entry.Transaction = txn
@@ -422,8 +508,9 @@ func (r *Register) History(p *auth.Principal, objectID string) ([]HistoryEntry, 
 			}
 		}
 		for i := len(entries) - 1; i >= 0; i-- {
-			out = append(out, entries[i])
+			out.History = append(out.History, entries[i])
 		}
+		out.Count = len(out.History)
 		return nil
 	})
 	return out, err
@@ -462,6 +549,10 @@ type LogFilter struct {
 	Author   string
 	Role     string
 	Kind     string
+	Roles    []string
+	Kinds    []string
+	At       uint64
+	Before   uint64
 	RefType  string
 	Target   string
 	From     int64
@@ -475,6 +566,34 @@ func (r *Register) Log(p *auth.Principal, f LogFilter) ([]*model.Transaction, er
 	if !p.Can(auth.PermExplorer) {
 		return nil, fmt.Errorf("%s may not read the transaction log", p.Acting)
 	}
+	columns := "t.*"
+	if f.RefType != "" || f.Target != "" {
+		columns = "DISTINCT t.*"
+	}
+	stmt := fmt.Sprintf("SELECT %s%s ORDER BY t.seq DESC LIMIT %d OFFSET %d", columns,
+		logSelection(p, f), clampLimit(f.Limit), max(f.Offset, 0))
+	rows, err := r.st.Query(stmt)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*model.Transaction, 0, len(rows))
+	for _, row := range rows {
+		txn, err := decodeTransaction(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, txn)
+	}
+	var served []*model.Transaction
+	err = r.st.Do(func(tx *store.Tx) error {
+		var err error
+		served, err = r.servedWrites(tx, p, out)
+		return err
+	})
+	return served, err
+}
+
+func logSelection(p *auth.Principal, f LogFilter) string {
 	clauses := []string{"t.tenant = " + store.Lit(p.Tenant)}
 	if f.Class != "" {
 		clauses = append(clauses, "t.class = "+store.Lit(f.Class))
@@ -507,28 +626,78 @@ func (r *Register) Log(p *auth.Principal, f LogFilter) ([]*model.Transaction, er
 			clauses = append(clauses, "r.target = "+store.Lit(f.Target))
 		}
 	}
-	stmt := fmt.Sprintf("SELECT t.* FROM %s WHERE %s ORDER BY t.seq DESC LIMIT %d OFFSET %d",
-		from, strings.Join(clauses, " AND "), clampLimit(f.Limit), max(f.Offset, 0))
-	rows, err := r.st.Query(stmt)
-	if err != nil {
-		return nil, err
+	clauses = appendIn(clauses, "t.author_role", f.Roles)
+	clauses = appendIn(clauses, "t.kind", f.Kinds)
+	if f.At > 0 {
+		clauses = append(clauses, fmt.Sprintf("t.seq <= %d", f.At))
 	}
-	out := make([]*model.Transaction, 0, len(rows))
-	for _, row := range rows {
-		txn, err := decodeTransaction(row)
-		if err != nil {
-			return nil, err
+	if f.Before > 0 {
+		clauses = append(clauses, fmt.Sprintf("t.seq < %d", f.Before))
+	}
+	return " FROM " + from + " WHERE " + strings.Join(clauses, " AND ")
+}
+
+type LogPage struct {
+	Transactions []*model.Transaction `json:"transactions"`
+	Count        int                  `json:"count"`
+	Total        int                  `json:"total"`
+	At           uint64               `json:"at"`
+	NextBefore   uint64               `json:"next_before,omitempty"`
+	Days         map[string]int       `json:"days,omitempty"`
+}
+
+// ListLogPage fixes the upper sequence for the life of a filtered listing.
+func (r *Register) ListLogPage(p *auth.Principal, f LogFilter, summaries bool) (LogPage, error) {
+	page := LogPage{Transactions: []*model.Transaction{}}
+	if !p.Can(auth.PermExplorer) {
+		return page, fmt.Errorf("%s may not read the transaction log", p.Acting)
+	}
+	if f.At == 0 {
+		rows, err := r.st.Query("SELECT seq FROM `transactions` WHERE tenant = " + store.Lit(p.Tenant) + " ORDER BY seq DESC LIMIT 1")
+		if err != nil || len(rows) == 0 {
+			return page, err
 		}
-		out = append(out, txn)
+		f.At = rows[0].Uint("seq")
 	}
-	// What each change wrote, as far as the caller may read it.
-	var served []*model.Transaction
-	err = r.st.Do(func(tx *store.Tx) error {
-		var err error
-		served, err = r.servedWrites(tx, p, out)
-		return err
-	})
-	return served, err
+	page.At = f.At
+	countFilter := f
+	countFilter.Before = 0
+	where := logSelection(p, countFilter)
+	counts, err := r.st.Query("SELECT COUNT(DISTINCT t.seq) AS n" + where)
+	if err != nil {
+		return page, err
+	}
+	page.Total = int(counts[0].Int("n"))
+	if summaries {
+		counts, err := r.st.Query("SELECT FLOOR(t.created_at / 86400) AS day, COUNT(DISTINCT t.seq) AS n" + where + " GROUP BY FLOOR(t.created_at / 86400)")
+		if err != nil {
+			return page, err
+		}
+		page.Days = map[string]int{}
+		for _, row := range counts {
+			page.Days[time.Unix(row.Int("day")*86400, 0).UTC().Format(time.DateOnly)] = int(row.Int("n"))
+		}
+	}
+	entries, err := r.Log(p, f)
+	if err != nil {
+		return page, err
+	}
+	if len(entries) == clampLimit(f.Limit) {
+		last := entries[len(entries)-1].Seq
+		f.Before, f.Offset, f.Limit = last, 0, 1
+		tail, err := r.st.Query("SELECT t.seq" + logSelection(p, f) + " ORDER BY t.seq DESC LIMIT 1")
+		if err != nil {
+			return page, err
+		}
+		if len(tail) != 0 {
+			page.NextBefore = last
+		}
+	}
+	if len(entries) != 0 {
+		page.Transactions = entries
+		page.Count = len(entries)
+	}
+	return page, nil
 }
 
 // TransactionDetail is one transaction with its typed references.
@@ -550,7 +719,7 @@ func (r *Register) Transaction(p *auth.Principal, txid string) (*TransactionDeta
 		if err != nil {
 			return err
 		}
-		if txn == nil {
+		if txn == nil || txn.Envelope.Tenant != p.Tenant {
 			return fmt.Errorf("no transaction %s", txid)
 		}
 		rows, err := tx.Query("SELECT ref_type, target FROM `tx_refs` WHERE txid = " + store.Lit(txid) + " ORDER BY idx")
