@@ -213,6 +213,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/invites", s.wrap(s.listInvites))
 	mux.HandleFunc("POST /api/v1/invites", s.wrap(s.createInvite))
 	mux.HandleFunc("DELETE /api/v1/invites/{id}", s.wrap(s.revokeInvite))
+	mux.HandleFunc("POST /api/v1/invites/{id}/remind", s.wrap(s.remindInvite))
 	mux.HandleFunc("GET /api/v1/members", s.wrap(s.listMembers))
 	mux.HandleFunc("POST /api/v1/organisations", s.wrap(s.recordOrganisation))
 	mux.HandleFunc("GET /api/v1/organisations/{key}/members", s.wrap(s.organisationMembers))
@@ -569,6 +570,10 @@ func classify(err error) (int, string) {
 		return http.StatusPreconditionFailed, "wallet_not_bound"
 	case errors.Is(err, register.ErrOneOrganisation):
 		return http.StatusConflict, ""
+	case errors.Is(err, register.ErrRemindedRecently):
+		return http.StatusTooManyRequests, ""
+	case errors.As(err, new(*register.ReminderNotSent)):
+		return http.StatusBadGateway, ""
 	case strings.Contains(text, "may not"), strings.Contains(text, "separation of duties"),
 		strings.Contains(text, "is not a proposing role"), strings.Contains(text, "only the proposer"),
 		strings.Contains(text, "only ") && strings.Contains(text, "can answer"):

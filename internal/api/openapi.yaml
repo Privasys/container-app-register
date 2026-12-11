@@ -256,7 +256,7 @@ paths:
       summary: The invitations the caller's party issued (under the role it acts in, or, for an organisation's administrator, by the organisation's own people into it); every invitation, read only, with the invitations permission
       responses:
         "200":
-          description: OK. Each carries issued_under, its organisation, and while open the organisation_roles joining gives; a used one carries used_by_display; to the issuing party and a cleared overseer, created_by_display names who issued it. An emailed invitation carries emailed true; while it is open it also carries to {name, email, organisation}, opened from the sealed recipient, shown to the issuing party and to an overseer cleared for personal data. Once it is used, withdrawn or expired the recipient is destroyed and to is absent.
+          description: OK. Each carries issued_under, its organisation, and while open the organisation_roles joining gives; a used one carries used_by_display; to the issuing party and a cleared overseer, created_by_display names who issued it. An emailed invitation carries emailed true; while it is open it also carries to {name, email, organisation}, opened from the sealed recipient, shown to the issuing party and to an overseer cleared for personal data. Once it is used, withdrawn or expired the recipient is destroyed and to is absent. An emailed invitation the person was reminded of carries reminded_at (unix seconds), the last reminder, by the hourly pass or by hand, shown to whoever lists it.
     post:
       tags: [Membership]
       summary: Issue a single-use invitation; the link is returned once
@@ -307,6 +307,22 @@ paths:
                 reason: { type: string, maxLength: 255 }
       responses:
         "200": { description: Withdrawn }
+
+  /api/v1/invites/{id}/remind:
+    post:
+      tags: [Membership]
+      summary: Remind the person of an emailed invitation now
+      description: Open to the party that issued the invitation, while it is open and holds who it is for; not to oversight. Sends the reminder the hourly pass sends, records an invite.remind transaction naming the caller, and sets reminded_at. At most once a day, counting the hourly reminder; once reminded by hand, the hourly pass does not send its own.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: 'Reminded. Answers {"invite"} as the list shows it, reminded_at included.' }
+        "400": { description: No email sender is configured, or the invitation was issued as a link }
+        "403": { description: Another party issued the invitation }
+        "404": { description: No such invitation }
+        "409": { description: The invitation is used, withdrawn or expired }
+        "429": { description: The person was reminded less than a day ago }
+        "502": { description: The sender refused the reminder; nothing is recorded and reminded_at does not move }
 
   /api/v1/invites/{id}/check:
     post:
