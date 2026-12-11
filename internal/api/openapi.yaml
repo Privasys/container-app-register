@@ -32,6 +32,7 @@ security:
 tags:
   - name: Records
   - name: Workflows
+  - name: Drafts
   - name: History
   - name: Proofs
   - name: Checkpoints
@@ -426,6 +427,109 @@ paths:
       responses:
         "200": { description: Proposed, and decided under policy when the workflow permits it }
         "403": { description: The acting role may not propose this }
+
+  /api/v1/drafts:
+    get:
+      tags: [Drafts]
+      summary: The caller's drafts, without their payloads, newest first
+      description: A draft belongs to the caller's organisation when they belong to one, so colleagues share it, and otherwise to the caller.
+      responses:
+        "200": { description: "{drafts: [Draft]}" }
+    post:
+      tags: [Drafts]
+      summary: Start a draft for a workflow the acting role may propose
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workflow]
+              properties:
+                workflow: { type: string }
+                title: { type: string, maxLength: 160 }
+                payload: { type: object }
+      responses:
+        "200": { description: "{draft: Draft}, at revision 1, each section at version 1" }
+
+  /api/v1/drafts/{id}:
+    get:
+      tags: [Drafts]
+      summary: One draft, with its revision and the version of each section
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "{draft: Draft, scheme_current}" }
+        "404": { description: No such draft for the caller's organisation }
+    put:
+      tags: [Drafts]
+      summary: Save a draft, refused over a change made since it was read
+      description: >-
+        Two ways, and no lock. With revision alone, the whole draft is
+        replaced if it is still at that revision. With sections, a map from
+        each top-level property of the payload being saved to the version
+        it was read at, only those sections are written: the payload holds
+        their new values, a section named and left out of the payload is
+        removed, and the other sections are kept as they stand, so
+        colleagues saving different sections both succeed. The revision is
+        then not checked, and the title is replaced only when one is sent.
+        A section saved by someone else since it was read is refused, unless
+        the save leaves it with the value it has now; nothing is written.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision: { type: integer, description: The draft's revision as read. Checked when sections is absent. }
+                sections:
+                  type: object
+                  additionalProperties: { type: integer, minimum: 0 }
+                  description: Each section saved, with the version it was read at; 0 for one the draft did not have.
+                title: { type: string, maxLength: 160 }
+                payload: { type: object, description: The whole payload by revision; only the sections named with sections. }
+                evidence:
+                  type: object
+                  additionalProperties: { type: string, description: SHA-256 digest, lower-case hex }
+      responses:
+        "200": { description: "{draft: Draft}, at its next revision; each section changed at its next version" }
+        "409":
+          description: >-
+            Changed meanwhile. {error, draft, conflicts} for a save by
+            sections, conflicts listing each section refused as {section,
+            version, updated_by, updated_by_display, updated_at}; {error,
+            draft, updated_by, updated_by_display, updated_at} for a save by
+            revision. draft is the draft as it now stands, to compare with.
+    delete:
+      tags: [Drafts]
+      summary: Delete a draft
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Deleted }
+
+  /api/v1/drafts/{id}/submit:
+    post:
+      tags: [Drafts]
+      summary: Propose what the draft holds, and delete it once the proposal is recorded
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision: { type: integer, description: The draft's revision as read }
+                evidence: { type: object, additionalProperties: { type: string } }
+                message: { type: string }
+      responses:
+        "200": { description: As a proposal }
+        "409": { description: The draft is at a newer revision }
 
   /api/v1/tasks:
     get:
@@ -844,6 +948,34 @@ components:
         message: { type: string }
         body: { type: string }
         refs: { type: array, items: { $ref: "#/components/schemas/Ref" } }
+
+    Draft:
+      type: object
+      properties:
+        id: { type: string }
+        owner: { type: string }
+        workflow: { type: string }
+        title: { type: string }
+        payload: { type: object }
+        evidence: { type: object, additionalProperties: { type: string } }
+        scheme: { type: string, description: The pack version it was written against }
+        created_by: { type: string }
+        created_by_display: { type: string }
+        created_at: { type: integer }
+        updated_by: { type: string }
+        updated_by_display: { type: string }
+        updated_at: { type: integer }
+        revision: { type: integer, description: Moves on every save }
+        sections:
+          type: object
+          description: For each top-level property of the payload, including one since removed. A draft started before sections were kept has none, and each of its sections is at version 0.
+          additionalProperties:
+            type: object
+            properties:
+              version: { type: integer, description: Moves when a save changes the section }
+              updated_by: { type: string }
+              updated_by_display: { type: string }
+              updated_at: { type: integer }
 
     Configuration:
       type: object

@@ -429,6 +429,7 @@ image's declaration covers only the console.
 | `GET /api/v1/records` | list and filter a class |
 | `GET /api/v1/records/{id}/history` | the timeline, with the transaction behind each version |
 | `POST /api/v1/workflows/{name}/propose` | start a workflow |
+| `PUT /api/v1/drafts/{id}` | save a draft, whole by revision or by section; a save over a colleague's change is 409, naming who and when |
 | `POST /api/v1/tasks/{id}/decide` | approve or reject |
 | `POST /api/v1/tasks/{id}/return` | send back to the proposer for more information |
 | `GET /api/v1/documents/{digest}?task=` | a document, through the proposal that names it |
