@@ -55,6 +55,9 @@ type Draft struct {
 	UpdatedBy string `json:"updated_by"`
 	UpdatedAt int64  `json:"updated_at"`
 	Revision  int    `json:"revision"`
+	// Summary is set only in a list: the payload properties the workflow
+	// names for it, and nothing else of the payload.
+	Summary map[string]any `json:"summary,omitempty"`
 }
 
 // Store keeps drafts in a directory, one file per draft, under a directory
@@ -197,8 +200,10 @@ func (s *Store) Delete(tenant, owner, id string) error {
 	return nil
 }
 
-// List returns an owner's drafts without their payloads, newest first.
-func (s *Store) List(tenant, owner string) ([]*Draft, error) {
+// List returns an owner's drafts without their payloads, newest first. Each
+// carries a summary of the payload properties fields names for its workflow,
+// when they are present; fields may be nil, for none.
+func (s *Store) List(tenant, owner string, fields func(workflow string) []string) ([]*Draft, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entries, err := os.ReadDir(s.ownerDir(tenant, owner))
@@ -216,6 +221,14 @@ func (s *Store) List(tenant, owner string) ([]*Draft, error) {
 		d, err := s.read(filepath.Join(s.ownerDir(tenant, owner), e.Name()))
 		if err != nil {
 			continue
+		}
+		d.Summary = map[string]any{}
+		if fields != nil {
+			for _, f := range fields(d.Workflow) {
+				if v, ok := d.Payload[f]; ok {
+					d.Summary[f] = v
+				}
+			}
 		}
 		d.Payload = nil
 		out = append(out, d)

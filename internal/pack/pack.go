@@ -171,6 +171,10 @@ type Workflow struct {
 	// whose payload is not a whole record (a status change carrying
 	// evidence, say).
 	Input json.RawMessage `json:"input,omitempty"`
+	// DraftListFields names the properties of the class that the list of
+	// drafts shows for a draft of this workflow, so a list can be sorted or
+	// grouped without reading each draft. None may be personal data.
+	DraftListFields []string `json:"draft_list_fields,omitempty"`
 
 	compiledInput *jsonschema.Schema
 }
@@ -446,6 +450,22 @@ func (p *Pack) validate() error {
 				return fmt.Errorf("pack: workflow %q input: %w", w.Name, err)
 			}
 			w.compiledInput = compiled
+		}
+		seenField := map[string]bool{}
+		for _, field := range w.DraftListFields {
+			prop, ok := class.compiled.Properties[field]
+			if !ok {
+				return fmt.Errorf("pack: workflow %q lists draft field %q, which class %q does not declare",
+					w.Name, field, class.Name)
+			}
+			if prop.Register != nil && prop.Register.PII {
+				return fmt.Errorf("pack: workflow %q lists draft field %q, which is personal data: "+
+					"the list of drafts shows only what is not", w.Name, field)
+			}
+			if seenField[field] {
+				return fmt.Errorf("pack: workflow %q lists draft field %q twice", w.Name, field)
+			}
+			seenField[field] = true
 		}
 		p.workflowByName[w.Name] = w
 	}
