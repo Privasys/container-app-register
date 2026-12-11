@@ -89,6 +89,10 @@ type Invite struct {
 	RevokedBy        string `json:"revoked_by,omitempty"`
 	RevokedReason    string `json:"revoked_reason,omitempty"`
 	RevokedByDisplay string `json:"revoked_by_display,omitempty"`
+	// Renews is the invitation this one renews, and RenewedBy the one that
+	// renews this one.
+	Renews    string `json:"renews,omitempty"`
+	RenewedBy string `json:"renewed_by,omitempty"`
 }
 
 // oneLineReason makes a reason given for an act one line of the transaction's
@@ -426,6 +430,10 @@ type InviteRequest struct {
 	// classes give the role.
 	Appointment      string
 	AppointmentClass string
+	// Renews is the id of an invitation the caller's party issued that this
+	// one replaces, for the same organisation and role. It is withdrawn in
+	// the same transaction if it is still open.
+	Renews string `json:",omitempty"`
 }
 
 // Invite issues an invitation. Whoever manages the register's members may
@@ -452,9 +460,16 @@ func (r *Register) Invite(p *auth.Principal, req InviteRequest) (*Invite, string
 				return err
 			}
 		}
+		var renew *inviteRenewal
+		if req.Renews != "" {
+			var err error
+			if renew, err = r.renewalOf(tx, p, req.Renews); err != nil {
+				return err
+			}
+		}
 		if req.Appointment != "" {
 			var err error
-			inv, secret, err = r.inviteToAppointment(tx, p, req)
+			inv, secret, err = r.inviteToAppointment(tx, p, req, renew)
 			return err
 		}
 		org := (*inviteOrganisation)(nil)
@@ -519,7 +534,7 @@ func (r *Register) Invite(p *auth.Principal, req InviteRequest) (*Invite, string
 				return err
 			}
 		}
-		inv, secret, err = r.createInvite(tx, principalAuthor(p), p.Tenant, req.Role, req.Label, req.ValidFor, req.To, org, nil)
+		inv, secret, err = r.createInvite(tx, principalAuthor(p), p.Tenant, req.Role, req.Label, req.ValidFor, req.To, org, nil, renew)
 		return err
 	})
 	return inv, secret, err
@@ -660,7 +675,7 @@ func (r *Register) CreateInvite(p *auth.Principal, role, label string, validFor 
 	)
 	err := r.st.Do(func(tx *store.Tx) error {
 		var err error
-		inv, secret, err = r.createInvite(tx, principalAuthor(p), p.Tenant, role, label, validFor, nil, nil, nil)
+		inv, secret, err = r.createInvite(tx, principalAuthor(p), p.Tenant, role, label, validFor, nil, nil, nil, nil)
 		return err
 	})
 	return inv, secret, err
@@ -682,7 +697,7 @@ func (r *Register) CreateEmailedInvite(p *auth.Principal, role string, validFor 
 	)
 	err := r.st.Do(func(tx *store.Tx) error {
 		var err error
-		inv, secret, err = r.createInvite(tx, principalAuthor(p), p.Tenant, role, "", validFor, &to, nil, nil)
+		inv, secret, err = r.createInvite(tx, principalAuthor(p), p.Tenant, role, "", validFor, &to, nil, nil, nil)
 		return err
 	})
 	return inv, secret, err
@@ -698,20 +713,23 @@ func (r *Register) BootstrapInvite(role string, validFor time.Duration) (*Invite
 	err := r.st.Do(func(tx *store.Tx) error {
 		var err error
 		inv, secret, err = r.createInvite(tx, r.systemAuthor("configure"), r.opts.Tenant, role,
-			"First administrator", validFor, nil, nil, nil)
+			"First administrator", validFor, nil, nil, nil, nil)
 		return err
 	})
 	return inv, secret, err
 }
 
 func (r *Register) createInvite(tx *store.Tx, author model.Author, tenant, role, label string,
-	validFor time.Duration, to *InviteRecipient, org *inviteOrganisation, appt *inviteAppointment) (*Invite, string, error) {
+	validFor time.Duration, to *InviteRecipient, org *inviteOrganisation, appt *inviteAppointment, renew *inviteRenewal) (*Invite, string, error) {
 	spec := r.pk.Model().Role(role)
 	if role == "" && org != nil {
 		spec = &auth.RoleSpec{Name: "", Title: "member of organisation " + org.key}
 	}
 	if spec == nil {
 		return nil, "", fmt.Errorf("no such role %q", role)
+	}
+	if err := renew.matches(role, org, appt); err != nil {
+		return nil, "", err
 	}
 	if validFor <= 0 {
 		validFor = DefaultInviteLifetime
@@ -774,6 +792,17 @@ func (r *Register) createInvite(tx *store.Tx, author model.Author, tenant, role,
 		}
 	}
 	env.Refs = membershipRefs(inv)
+	forgetScope := ""
+	if renew != nil {
+		more, scope, err := r.renewalOps(tx, author.Sub, inv.ID, renew.old, at)
+		if err != nil {
+			return nil, "", err
+		}
+		ops, forgetScope = append(ops, more...), scope
+		inv.Renews = renew.old.ID
+		env.Refs = append(env.Refs, inviteRef(renew.old.ID))
+		env.Message += fmt.Sprintf("\nIt renews invitation %s.", renew.old.ID)
+	}
 	if appt != nil {
 		inv.AppointmentClass, inv.Appointment = appt.class, appt.key
 		ops = append(ops, model.WriteOp{
@@ -793,6 +822,9 @@ func (r *Register) createInvite(tx *store.Tx, author model.Author, tenant, role,
 	_, err := r.commit(tx, env, ops)
 	if err != nil {
 		return nil, "", err
+	}
+	if forgetScope != "" {
+		r.ring.Forget(forgetScope)
 	}
 	return inv, secret, nil
 }
@@ -879,6 +911,9 @@ func (r *Register) Invites(p *auth.Principal) ([]*Invite, error) {
 			if err := r.inviteRevocationOf(tx, inv); err != nil {
 				return err
 			}
+			if err := r.inviteRenewalOf(tx, inv); err != nil {
+				return err
+			}
 			ours, err := r.issuedByParty(tx, p, row, inv)
 			if err != nil {
 				return err
@@ -951,7 +986,7 @@ func (r *Register) RevokeInvite(p *auth.Principal, id, reason string) (*model.Tr
 				strings.TrimSpace(fmt.Sprintf("Invitation %s is withdrawn.\n%s", id, reason))),
 			Refs: membershipRefs(inv),
 		}
-		ops, scope, err := r.withdrawOps(tx, p, id, reason, at)
+		ops, scope, err := r.withdrawOps(tx, p.Sub, id, reason, at)
 		if err != nil {
 			return err
 		}
@@ -967,7 +1002,7 @@ func (r *Register) RevokeInvite(p *auth.Principal, id, reason string) (*model.Tr
 // withdrawOps returns the writes that withdraw an open invitation: the
 // flag, when, by whom and why, and the destruction of its recipient, with
 // the key scope to forget once they commit.
-func (r *Register) withdrawOps(tx *store.Tx, p *auth.Principal, id, reason string, at int64) ([]model.WriteOp, string, error) {
+func (r *Register) withdrawOps(tx *store.Tx, by, id, reason string, at int64) ([]model.WriteOp, string, error) {
 	forget, scope, err := r.forgetRecipient(tx, id, at)
 	if err != nil {
 		return nil, "", err
@@ -975,7 +1010,7 @@ func (r *Register) withdrawOps(tx *store.Tx, p *auth.Principal, id, reason strin
 	return append([]model.WriteOp{
 		{Table: "invites", Key: map[string]any{"id": id}, Values: map[string]any{"revoked": true}},
 		{Table: "invite_revocations", Key: map[string]any{"id": id}, Values: map[string]any{
-			"revoked_at": at, "revoked_by": p.Sub, "reason": reason, "txid": model.TxIDPlaceholder,
+			"revoked_at": at, "revoked_by": by, "reason": reason, "txid": model.TxIDPlaceholder,
 		}},
 	}, forget...), scope, nil
 }
