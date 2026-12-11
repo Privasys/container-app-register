@@ -49,8 +49,14 @@ func (r *Register) ListTaskPage(p *auth.Principal, f TaskFilter) (TaskPage, erro
 	where := []string{"tenant = " + store.Lit(p.Tenant)}
 	if f.Mine {
 		where = append(where, "proposer_sub = "+store.Lit(p.Sub))
-	} else if !p.CanOn(auth.PermApprove, "*") && !p.Can(auth.PermExplorer) {
-		where = append(where, "(proposer_sub = "+store.Lit(p.Sub)+" OR counterparty = "+store.Lit(p.Sub)+")")
+	} else if !p.Can(auth.PermExplorer) {
+		// As for one proposal: the caller's own, those waiting on their
+		// answer, and those in the workflows the acting role decides.
+		visible := []string{"proposer_sub = " + store.Lit(p.Sub), "counterparty = " + store.Lit(p.Sub)}
+		if decided := r.decidedWorkflows(p); len(decided) > 0 {
+			visible = appendIn(visible, "workflow", decided)
+		}
+		where = append(where, "("+strings.Join(visible, " OR ")+")")
 	}
 	where = appendIn(where, "state", f.States)
 	where = appendIn(where, "workflow", f.Workflows)
@@ -127,6 +133,17 @@ func (r *Register) ListTaskPage(p *auth.Principal, f TaskFilter) (TaskPage, erro
 		page.NextOffset = &next
 	}
 	return page, err
+}
+
+// decidedWorkflows names the workflows the acting role may decide.
+func (r *Register) decidedWorkflows(p *auth.Principal) []string {
+	var out []string
+	for _, wf := range r.pk.Workflows {
+		if p.CanOn(auth.PermApprove, wf.Name) && containsString(wf.ApproveRoles, p.Acting) {
+			out = append(out, wf.Name)
+		}
+	}
+	return out
 }
 
 func appendIn(where []string, column string, values []string) []string {

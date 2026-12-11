@@ -57,3 +57,35 @@ func TestWorkPagesKeepScopeAndOrder(t *testing.T) {
 		t.Fatal("exact audit lookup returned a transaction in another tenant")
 	}
 }
+
+// A paged task list shows an approver the proposals of the workflows the
+// acting role decides, as reading one of them does, and no others.
+func TestWorkPagesFollowTheWorkflowsTheRoleDecides(t *testing.T) {
+	h := newHarness(t)
+	clerk := h.principal("clerk-one", "clerk")
+	if _, err := h.reg.Propose(clerk, "register_owner", register.ProposeRequest{Payload: map[string]any{
+		"kind": "company", "country": "FR", "name": "Harbour Holdings", "reference": "QH-0091",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	vehicle := h.vehicleByVIN("WVWZZZ1JZXW000001")
+	flagged, err := h.reg.Propose(h.principal("police-1", "police"), "flag_stolen", register.ProposeRequest{
+		ObjectID: vehicle,
+		Payload:  map[string]any{"report_reference": "PR-2026-0912", "reported_on": "2026-08-20"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	colleague := h.principal("police-2", "police")
+	page, err := h.reg.ListTaskPage(colleague, register.TaskFilter{})
+	if err != nil || page.Total != 1 || page.Tasks[0].ID != flagged.Task.ID {
+		t.Fatalf("decided workflows: %+v %v", page, err)
+	}
+	if _, err := h.reg.Task(colleague, page.Tasks[0].ID); err != nil {
+		t.Fatalf("the listed proposal could not be read: %v", err)
+	}
+	others, err := h.reg.ListTaskPage(colleague, register.TaskFilter{Workflows: []string{"register_owner"}})
+	if err != nil || others.Total != 0 {
+		t.Fatalf("a workflow the role does not decide: %+v %v", others, err)
+	}
+}
