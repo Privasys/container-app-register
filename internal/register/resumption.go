@@ -5,8 +5,10 @@ package register
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/Privasys/container-app-register/internal/auth"
@@ -84,6 +86,20 @@ func (r *Register) checkFilingAccess(tx *store.Tx, p *auth.Principal, row store.
 			(colleague && !slices.Contains(affiliations[0].Roles, p.Acting)) {
 			return nil, ErrUnavailableReturn
 		}
+		if colleague {
+			// A filing made under the filer's own grant of the role is
+			// theirs, though the history names their organisation: only one
+			// made under the role the organisation holds passes to colleagues.
+			personal, err := tx.QueryOne("SELECT id FROM `members` WHERE tenant = " + store.Lit(p.Tenant) +
+				" AND sub = " + store.Lit(row.Str("proposer_sub")) + " AND role = " + store.Lit(row.Str("proposer_role")) +
+				" AND granted_at <= " + store.Lit(row.Int("created_at")) + " LIMIT 1")
+			if err != nil {
+				return nil, err
+			}
+			if personal != nil {
+				return nil, ErrUnavailableReturn
+			}
+		}
 	} else if colleague {
 		return nil, ErrUnavailableReturn
 	}
@@ -140,24 +156,59 @@ func (r *Register) checkReplacement(tx *store.Tx, p *auth.Principal, wf *pack.Wo
 	return nil
 }
 
-// ListFilingWork applies filing access before counting or paging. The waiting
-// view includes live proposals the filer or their colleagues are waiting on.
+// ListFilingWork lists the filings the caller can take up: their own, and
+// those of colleagues in the one organisation they act for, when it holds
+// the acting role. Each filer's proposals are read through the proposer
+// index, state by state, so the listing never reads other organisations'
+// filings. The oldest come first.
 func (r *Register) ListFilingWork(p *auth.Principal, workflows []string, waiting bool, offset, limit int) (TaskPage, error) {
 	page := TaskPage{Tasks: []TaskSummary{}}
 	offset, limit = max(offset, 0), clampLimit(limit)
+	reach := max(offset+limit, listCap) + 1
 	states := []string{model.TaskReturned}
 	if waiting {
 		states = append(states, model.TaskProposed, model.TaskAwaitingCounterparty, model.TaskAwaitingReview)
 	}
-	where := []string{"tenant = " + store.Lit(p.Tenant), "proposer_role = " + store.Lit(p.Acting)}
-	where = appendIn(where, "state", states)
-	where = appendIn(where, "workflow", workflows)
 	err := r.st.Do(func(tx *store.Tx) error {
-		rows, err := tx.Query("SELECT * FROM tasks WHERE " + joinAnd(where) + " ORDER BY updated_at ASC, id ASC")
+		filers := []string{p.Sub}
+		affiliations, err := r.affiliationsIn(tx, p.Tenant, p.Sub)
 		if err != nil {
 			return err
 		}
+		if len(affiliations) == 1 && slices.Contains(affiliations[0].Roles, p.Acting) {
+			rows, err := tx.Query("SELECT sub FROM `affiliations` WHERE tenant = " + store.Lit(p.Tenant) +
+				" AND organisation = " + store.Lit(affiliations[0].Organisation))
+			if err != nil {
+				return err
+			}
+			for _, row := range rows {
+				if sub := row.Str("sub"); sub != p.Sub {
+					filers = append(filers, sub)
+				}
+			}
+		}
+		var rows []store.Row
+		for _, filer := range filers {
+			for _, state := range states {
+				where := []string{"tenant = " + store.Lit(p.Tenant), "proposer_sub = " + store.Lit(filer),
+					"state = " + store.Lit(state), "proposer_role = " + store.Lit(p.Acting)}
+				got, err := tx.Query(fmt.Sprintf("SELECT * FROM `tasks` WHERE %s ORDER BY tenant, proposer_sub, state, updated_at LIMIT %d",
+					joinAnd(appendIn(where, "workflow", workflows)), reach))
+				if err != nil {
+					return err
+				}
+				rows = append(rows, got...)
+			}
+		}
+		sort.SliceStable(rows, func(i, j int) bool {
+			a, b := rows[i], rows[j]
+			return a.Int("updated_at") < b.Int("updated_at") || a.Int("updated_at") == b.Int("updated_at") && a.Str("id") < b.Str("id")
+		})
 		for _, row := range rows {
+			if page.Total == listCap {
+				page.TotalCapped = true
+				break
+			}
 			check := r.checkFilingAccess
 			if row.Str("state") == model.TaskReturned {
 				check = r.checkResumable
