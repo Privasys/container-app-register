@@ -447,7 +447,7 @@ paths:
               required: [workflow]
               properties:
                 workflow: { type: string }
-                title: { type: string, maxLength: 160 }
+                title: { type: string, description: Cut to 160 characters. }
                 payload: { type: object }
       responses:
         "200": { description: "{draft: Draft}, at revision 1, each section at version 1" }
@@ -475,6 +475,11 @@ paths:
         then not checked, and the title is replaced only when one is sent.
         A section saved by someone else since it was read is refused, unless
         the save leaves it with the value it has now; nothing is written.
+        Evidence keys are sections too: with sections, only the keys named
+        in evidence_sections are written, so a document a colleague attached
+        stays. Sections are properties of the payload (the workflow's input
+        when it has one, otherwise its class) and evidence keys the workflow
+        asks for; any other is refused with 400.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -489,7 +494,11 @@ paths:
                   type: object
                   additionalProperties: { type: integer, minimum: 0 }
                   description: Each section saved, with the version it was read at; 0 for one the draft did not have.
-                title: { type: string, maxLength: 160 }
+                evidence_sections:
+                  type: object
+                  additionalProperties: { type: integer, minimum: 0 }
+                  description: With sections, each evidence key saved, with the version it was read at.
+                title: { type: string, description: Cut to 160 characters. }
                 payload: { type: object, description: The whole payload by revision; only the sections named with sections. }
                 evidence:
                   type: object
@@ -500,7 +509,8 @@ paths:
           description: >-
             Changed meanwhile. {error, draft, conflicts} for a save by
             sections, conflicts listing each section refused as {section,
-            version, updated_by, updated_by_display, updated_at}; {error,
+            evidence, version, updated_by, updated_by_display, updated_at},
+            evidence true for an evidence key; {error,
             draft, updated_by, updated_by_display, updated_at} for a save by
             revision. draft is the draft as it now stands, to compare with.
     delete:
@@ -975,6 +985,15 @@ components:
               version: { type: integer, description: Moves when a save changes the section }
               updated_by: { type: string }
               updated_by_display: { type: string }
+              updated_at: { type: integer }
+        evidence_sections:
+          type: object
+          description: The same for each evidence key.
+          additionalProperties:
+            type: object
+            properties:
+              version: { type: integer }
+              updated_by: { type: string }
               updated_at: { type: integer }
 
     Configuration:
