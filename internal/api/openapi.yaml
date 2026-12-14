@@ -454,7 +454,8 @@ paths:
       tags: [Workflows]
       summary: One proposal, with any conditions currently blocking it
       description: >-
-        For an approver of the proposal's workflow, presence lists the other
+        For someone who may decide the proposal while it awaits a decision,
+        presence lists the other
         approvers who have it open (see the presence path); everyone else
         sees none. The list entries carry it under the same rule.
       parameters:
@@ -470,7 +471,10 @@ paths:
         The page sends one every minute while the proposal is open. The
         caller is then shown, in presence on the proposal and on the list, to
         the workflow's other approvers until two minutes after the last
-        heartbeat. Only an approver of the workflow may send one. It is kept
+        heartbeat. Only someone who may decide the proposal may send one,
+        while it awaits a decision: an approver of the workflow, and not its
+        proposer where the workflow asks for independence. One person is
+        shown on at most 50 proposals at once. It is kept
         in memory and never in the ledger, a restart forgets it, and it
         reserves nothing: anyone who may decide the proposal still can.
       parameters:
@@ -481,7 +485,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TaskPresence" }
-        "403": { description: Not an approver of the workflow }
+        "403": { description: Not an approver of the workflow, or its proposer under independence }
+        "409": { description: The proposal is not awaiting a decision }
         "404": { description: No such proposal }
     delete:
       tags: [Workflows]

@@ -179,6 +179,54 @@ func TestPresenceExpiresTwoMinutesAfterTheLastHeartbeat(t *testing.T) {
 	}
 }
 
+// Presence follows who may decide this proposal, not only the workflow: a
+// proposer may not decide their own where the workflow asks for
+// independence, a decided proposal awaits nobody, and a person who holds
+// the approving role but acts under another is not an approver.
+func TestPresenceIsForThoseWhoMayDecideThisProposal(t *testing.T) {
+	h := newHarness(t)
+	proposer := h.principal("registrar-1", "registrar")
+	other := h.principal("registrar-2", "registrar")
+	out, err := h.reg.Propose(proposer, "first_registration", register.ProposeRequest{
+		Payload:  newVehicle("VF3CCHMZ3PT000011", "CC-790-CC"),
+		Evidence: map[string]string{"proof_of_conformity": strings.Repeat("a", 64)},
+	})
+	if err != nil || out.Task.State != model.TaskAwaitingReview {
+		t.Fatalf("propose: %v", err)
+	}
+	id := out.Task.ID
+
+	if _, err := h.reg.Heartbeat(proposer, id); err == nil || !strings.Contains(err.Error(), "separation of duties") {
+		t.Errorf("the proposer's heartbeat: %v", err)
+	}
+	if _, err := h.reg.Heartbeat(other, id); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := h.reg.Task(proposer, id); err != nil || len(task.Presence) != 0 {
+		t.Errorf("the proposer sees presence %v (%v)", task, err)
+	}
+
+	asAuditor := h.principal("registrar-3", "auditor", "registrar")
+	if _, err := h.reg.Heartbeat(asAuditor, id); err == nil || !strings.Contains(err.Error(), "may not") {
+		t.Errorf("a registrar acting as auditor: %v", err)
+	}
+	if task, err := h.reg.Task(asAuditor, id); err != nil || len(task.Presence) != 0 {
+		t.Errorf("a registrar acting as auditor sees presence: %v (%v)", task, err)
+	}
+
+	h.tick()
+	if _, err := h.reg.Decide(other, id, register.Decision{Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	third := h.principal("registrar-4", "registrar")
+	if _, err := h.reg.Heartbeat(third, id); err == nil || !strings.Contains(err.Error(), "not awaiting a decision") {
+		t.Errorf("a heartbeat on a decided proposal: %v", err)
+	}
+	if task, err := h.reg.Task(third, id); err != nil || len(task.Presence) != 0 {
+		t.Errorf("a decided proposal shows presence %v (%v)", task, err)
+	}
+}
+
 func TestLeavingClearsPresence(t *testing.T) {
 	h := newHarness(t)
 	id := proposeForReview(t, h)
