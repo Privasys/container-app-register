@@ -344,6 +344,19 @@ var baseTables = []tableDDL{
 		)`,
 	},
 	{
+		// Which invitation renewed another: keyed by the invitation renewed,
+		// so each is renewed once.
+		name: "invite_renewals",
+		ddl: `CREATE TABLE ` + "`invite_renewals`" + ` (
+			id VARCHAR(32) PRIMARY KEY,
+			renewed_by VARCHAR(32) NOT NULL,
+			txid CHAR(64) NOT NULL
+		)`,
+		indexes: []string{
+			"CREATE INDEX `invite_renewals_renewed_by` ON `invite_renewals` (renewed_by)",
+		},
+	},
+	{
 		// The appointment record an invitation binds its person to.
 		name: "invite_appointments",
 		ddl: `CREATE TABLE ` + "`invite_appointments`" + ` (

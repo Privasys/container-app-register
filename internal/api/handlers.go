@@ -442,6 +442,8 @@ func (s *Server) createInvite(req *request) (any, error) {
 		// bound to, and AppointmentClass its class when several give the role.
 		AppointmentKey   string `json:"appointment_key"`
 		AppointmentClass string `json:"appointment_class"`
+		// Renews names the invitation this one replaces.
+		Renews string `json:"renews"`
 		// Level is the access level the person joins the organisation at.
 		Level string `json:"level"`
 	}
@@ -453,6 +455,7 @@ func (s *Server) createInvite(req *request) (any, error) {
 		Organisation:     strings.TrimSpace(in.OrganisationKey),
 		Appointment:      strings.TrimSpace(in.AppointmentKey),
 		AppointmentClass: strings.TrimSpace(in.AppointmentClass),
+		Renews:           strings.TrimSpace(in.Renews),
 		Level:            strings.TrimSpace(in.Level),
 	}
 	if in.Email != "" {

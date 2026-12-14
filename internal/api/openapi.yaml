@@ -257,7 +257,7 @@ paths:
       summary: The invitations the caller's party issued (under the role it acts in, or, for an organisation's administrator, by the organisation's own people into it); every invitation, read only, with the invitations permission
       responses:
         "200":
-          description: OK. Each carries issued_under, its organisation, and while open the organisation_roles joining gives; a used one carries used_by_display; to the issuing party and a cleared overseer, created_by_display names who issued it. An emailed invitation carries emailed true; while it is open it also carries to {name, email, organisation}, opened from the sealed recipient, shown to the issuing party and to an overseer cleared for personal data. Once it is used, withdrawn or expired the recipient is destroyed and to is absent. An emailed invitation the person was reminded of carries reminded_at (unix seconds), the last reminder, by the hourly pass or by hand, shown to whoever lists it.
+          description: OK. Each carries issued_under, its organisation, and while open the organisation_roles joining gives; a used one carries used_by_display; to the issuing party and a cleared overseer, created_by_display names who issued it. An emailed invitation carries emailed true; while it is open it also carries to {name, email, organisation}, opened from the sealed recipient, shown to the issuing party and to an overseer cleared for personal data. Once it is used, withdrawn or expired the recipient is destroyed and to is absent. An emailed invitation the person was reminded of carries reminded_at (unix seconds), the last reminder, by the hourly pass or by hand, shown to whoever lists it. A renewal carries renews, and the invitation it renewed renewed_by.
     post:
       tags: [Membership]
       summary: Issue a single-use invitation; the link is returned once
@@ -286,6 +286,9 @@ paths:
                 appointment_class:
                   type: string
                   description: The appointment class, when several give the role.
+                renews:
+                  type: string
+                  description: The id of an invitation this one replaces. The caller's party must have issued it, nobody may have used it, nothing may have renewed it yet, and this one must be for the same organisation, role and appointment, and the same person: an emailed invitation is renewed by email to the same address while the register still holds it (not once expired or withdrawn), a link by a link. If it is still open it is withdrawn in the same transaction. The new invitation carries renews and the old one renewed_by; the transaction relates to both.
       responses:
         "200":
           description: Issued. An emailed invitation reports email as sent, or as failed with email_error and the link to pass on; the link is not served once the email has gone.
