@@ -239,6 +239,39 @@ func TestTheHourlyPassAndAReminderByHandWriteOnce(t *testing.T) {
 	}
 }
 
+// The pass skips an invitation reminded by hand after it listed it.
+func TestThePassSkipsOneRemindedByHandSinceItListed(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	operator := h.principal("operator-1", "operator")
+	var ids []string
+	for _, email := range []string{"ana@example.invalid", "rhys@example.invalid"} {
+		inv, _, err := h.reg.CreateEmailedInvite(operator, "registrar", 14*24*time.Hour, register.InviteRecipient{Email: email})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, inv.ID)
+	}
+	h.now = h.now.Add(8 * 24 * time.Hour)
+	byPass := map[string]int{}
+	sent, err := h.reg.RemindDue(func(d register.InviteReminder) error {
+		byPass[d.Invite.ID]++
+		if len(byPass) == 1 {
+			other := ids[0]
+			if other == d.Invite.ID {
+				other = ids[1]
+			}
+			if _, err := h.reg.RemindInvite(operator, other, (&fakeSender{}).send); err != nil {
+				t.Errorf("by hand while the pass ran: %v", err)
+			}
+		}
+		return nil
+	}, func(id string, err error) { t.Errorf("warned about %s: %v", id, err) })
+	if err != nil || sent != 1 || len(byPass) != 1 {
+		t.Errorf("the pass sent %d: %v (%v)", sent, byPass, err)
+	}
+}
+
 // A reminder that went out is recorded even if the invitation was
 // accepted while it was being sent: it was written, and the day's limit
 // counts from it.

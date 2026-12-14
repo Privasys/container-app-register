@@ -325,7 +325,9 @@ holds who it is for, at most once a day (the register's own reminder counts),
 and the register's own reminder is not sent after one by hand. The reminder
 goes through the same sender, an `invite.remind` transaction relates to
 `invite:<id>` and names who sent it, and the answer is `{"invite"}`. If the
-sender refuses, the call fails with its error (502) and nothing is recorded.
+sender refuses, the call fails with its error (502) and nothing is recorded;
+once the sender takes it, the reminder is recorded even if the invitation
+was answered meanwhile. The two reminders never both go out.
 Each emailed invitation carries `reminded_at`, when the person was last
 reminded, for whoever lists it. The register does not know whether an email
 arrived: undeliverable reports go to the sending mailbox, which it does not
