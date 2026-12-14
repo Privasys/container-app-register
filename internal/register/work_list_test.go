@@ -15,13 +15,13 @@ func TestWorkPagesKeepScopeAndOrder(t *testing.T) {
 	clerk := h.principal("clerk-one", "clerk")
 	another := h.principal("clerk-two", "clerk")
 	auditor := h.principal("auditor-one", "auditor")
-	for i, reference := range []string{"QH-0081", "QH-0082"} {
+	for i, reference := range []string{"PTY-1081", "PTY-1082"} {
 		p := clerk
 		if i == 1 {
 			p = another
 		}
 		_, err := h.reg.Propose(p, "register_owner", register.ProposeRequest{Payload: map[string]any{
-			"kind": "company", "country": "FR", "name": "Harbour Holdings", "reference": reference,
+			"kind": "company", "country": "FR", "name": "Specimen Holdings", "reference": reference,
 		}})
 		if err != nil {
 			t.Fatal(err)
@@ -47,8 +47,8 @@ func TestWorkPagesKeepScopeAndOrder(t *testing.T) {
 		t.Fatalf("task search: %+v %v", matching, err)
 	}
 
-	logs, err := h.reg.ListLogPage(auditor, register.LogFilter{Kinds: []string{model.KindTaskPropose}, Limit: 1}, true)
-	if err != nil || logs.Total != 2 || logs.NextBefore == 0 || logs.Days[h.now.Format("2006-01-02")] != 2 {
+	logs, err := h.reg.ListLogPage(auditor, register.LogFilter{Kinds: []string{model.KindTaskPropose}, Limit: 1})
+	if err != nil || logs.Total != 2 || logs.NextBefore == 0 || logs.TotalCapped {
 		t.Fatalf("audit page: %+v %v", logs, err)
 	}
 	foreign := *auditor
@@ -64,7 +64,7 @@ func TestWorkPagesFollowTheWorkflowsTheRoleDecides(t *testing.T) {
 	h := newHarness(t)
 	clerk := h.principal("clerk-one", "clerk")
 	if _, err := h.reg.Propose(clerk, "register_owner", register.ProposeRequest{Payload: map[string]any{
-		"kind": "company", "country": "FR", "name": "Harbour Holdings", "reference": "QH-0091",
+		"kind": "company", "country": "FR", "name": "Specimen Holdings", "reference": "PTY-1091",
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +75,10 @@ func TestWorkPagesFollowTheWorkflowsTheRoleDecides(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The filer decides the workflow too: listed once, not once per source.
+	if own, err := h.reg.ListTaskPage(h.principal("police-1", "police"), register.TaskFilter{}); err != nil || own.Total != 1 || own.Count != 1 {
+		t.Fatalf("a filer who also decides: %+v %v", own, err)
 	}
 	colleague := h.principal("police-2", "police")
 	page, err := h.reg.ListTaskPage(colleague, register.TaskFilter{})

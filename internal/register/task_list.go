@@ -5,6 +5,8 @@ package register
 
 import (
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/Privasys/container-app-register/internal/auth"
@@ -28,97 +30,188 @@ type TaskSummary struct {
 }
 
 type TaskPage struct {
-	Tasks      []TaskSummary `json:"tasks"`
-	Count      int           `json:"count"`
-	Total      int           `json:"total"`
-	NextOffset *int          `json:"next_offset,omitempty"`
+	Tasks []TaskSummary `json:"tasks"`
+	Count int           `json:"count"`
+	Total int           `json:"total"`
+	// TotalCapped says the listing holds more than Total: a count stops
+	// at listCap rather than read on.
+	TotalCapped bool `json:"total_capped,omitempty"`
+	// Searched is how many of the most recent proposals a text search
+	// looked through, when it stopped at searchCap.
+	Searched   int  `json:"searched,omitempty"`
+	NextOffset *int `json:"next_offset,omitempty"`
 }
 
-// ListTaskPage applies the same visibility as Tasks before counting or searching.
+// A listing counts at most listCap rows, and a text search, which must
+// open each proposal, looks through at most the searchCap most recent.
+const (
+	listCap   = 1000
+	searchCap = 250
+)
+
+// ListTaskPage lists the proposals the caller may see, as Tasks does: each
+// source the caller sees (their own, those waiting on their answer, and
+// each workflow the acting role decides) is read through its own index in
+// the listing's order, as far as the page or the count needs, and the
+// sources are merged in memory. Only the page is then read in full.
 func (r *Register) ListTaskPage(p *auth.Principal, f TaskFilter) (TaskPage, error) {
 	page := TaskPage{Tasks: []TaskSummary{}}
-	order := "updated_at DESC, id DESC"
+	received := false
 	switch f.Order {
 	case "", "updated":
 	case "received":
-		order = "created_at ASC, id ASC"
+		received = true
 	default:
 		return page, fmt.Errorf("invalid task order %q", f.Order)
 	}
-	where := []string{"tenant = " + store.Lit(p.Tenant)}
-	if f.Mine {
-		where = append(where, "proposer_sub = "+store.Lit(p.Sub))
-	} else if !p.Can(auth.PermExplorer) {
-		// As for one proposal: the caller's own, those waiting on their
-		// answer, and those in the workflows the acting role decides.
-		visible := []string{"proposer_sub = " + store.Lit(p.Sub), "counterparty = " + store.Lit(p.Sub)}
-		if decided := r.decidedWorkflows(p); len(decided) > 0 {
-			visible = appendIn(visible, "workflow", decided)
-		}
-		where = append(where, "("+strings.Join(visible, " OR ")+")")
-	}
-	where = appendIn(where, "state", f.States)
-	where = appendIn(where, "workflow", f.Workflows)
-	from := " FROM `tasks` WHERE " + joinAnd(where)
 	limit, offset := clampLimit(f.Limit), max(f.Offset, 0)
 	term := strings.ToLower(strings.TrimSpace(f.Search))
-	err := r.st.Do(func(tx *store.Tx) error {
-		query := "SELECT *" + from + " ORDER BY " + order
-		if term == "" {
-			counter, err := tx.QueryOne("SELECT COUNT(*) AS n" + from)
-			if err != nil {
-				return err
+	reach := max(offset+limit, listCap) + 1
+	if term != "" {
+		reach = searchCap + 1
+	}
+	states := f.States
+	if len(states) == 0 {
+		states = []string{""}
+	}
+	tenant := "tenant = " + store.Lit(p.Tenant)
+	type source struct{ where, index []string }
+	var sources []source
+	add := func(where, index []string) {
+		for _, state := range states {
+			w, ix := append([]string{}, where...), append([]string{}, index...)
+			if state != "" {
+				w = append(w, "state = "+store.Lit(state))
+				ix = append(ix, "state")
 			}
-			page.Total = int(counter.Int("n"))
-			query += fmt.Sprintf(" LIMIT %d OFFSET %d", limit, offset)
+			sources = append(sources, source{appendIn(w, "workflow", f.Workflows), ix})
 		}
-		rows, err := tx.Query(query)
+	}
+	own := []string{tenant, "proposer_sub = " + store.Lit(p.Sub)}
+	switch {
+	case f.Mine:
+		add(own, []string{"tenant", "proposer_sub"})
+	case p.Can(auth.PermExplorer):
+		add([]string{tenant}, []string{"tenant"})
+	default:
+		add(own, []string{"tenant", "proposer_sub"})
+		for _, wf := range r.decidedWorkflows(p) {
+			if len(f.Workflows) == 0 || slices.Contains(f.Workflows, wf) {
+				add([]string{tenant, "workflow = " + store.Lit(wf)}, []string{"tenant", "workflow"})
+			}
+		}
+	}
+
+	type candidate struct {
+		id               string
+		created, updated int64
+	}
+	seen := map[string]bool{}
+	var candidates []candidate
+	keep := func(rows []store.Row) {
+		for _, row := range rows {
+			if id := row.Str("id"); !seen[id] && row.Str("tenant") == p.Tenant {
+				seen[id] = true
+				candidates = append(candidates, candidate{id, row.Int("created_at"), row.Int("updated_at")})
+			}
+		}
+	}
+	for _, src := range sources {
+		// Ordered by the columns of the index the conditions fix, so the
+		// engine reads in index order and stops at the reach.
+		order := append(src.index, "updated_at")
+		if received {
+			order = []string{"created_at"}
+		}
+		direction := " DESC"
+		if received {
+			direction = " ASC"
+		}
+		for i := range order {
+			order[i] += direction
+		}
+		rows, err := r.st.Query(fmt.Sprintf("SELECT id, tenant, created_at, updated_at FROM `tasks` WHERE %s ORDER BY %s LIMIT %d",
+			joinAnd(src.where), strings.Join(order, ", "), reach))
 		if err != nil {
-			return err
+			return page, err
 		}
+		keep(rows)
+	}
+	if !f.Mine && !p.Can(auth.PermExplorer) {
+		// By the counterparty alone, so the engine reads its own index, as
+		// Tasks does; the rest is checked here.
+		where := appendIn([]string{"counterparty = " + store.Lit(p.Sub)}, "state", f.States)
+		rows, err := r.st.Query("SELECT id, tenant, workflow, created_at, updated_at FROM `tasks` WHERE " + joinAnd(where))
+		if err != nil {
+			return page, err
+		}
+		kept := rows[:0]
+		for _, row := range rows {
+			if len(f.Workflows) == 0 || slices.Contains(f.Workflows, row.Str("workflow")) {
+				kept = append(kept, row)
+			}
+		}
+		keep(kept)
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		a, b := candidates[i], candidates[j]
+		if received {
+			return a.created < b.created || a.created == b.created && a.id < b.id
+		}
+		return a.updated > b.updated || a.updated == b.updated && a.id > b.id
+	})
+	if len(candidates) >= reach {
+		candidates = candidates[:reach-1]
+		if term != "" {
+			page.Searched = len(candidates)
+		} else {
+			page.TotalCapped = true
+		}
+	}
+	if term == "" {
+		page.Total = len(candidates)
+		candidates = candidates[min(offset, len(candidates)):min(offset+limit, len(candidates))]
+	}
+
+	err := r.st.Do(func(tx *store.Tx) error {
 		related := map[string]map[string]any{}
 		links := projectionCache{}
-		for _, row := range rows {
-			task, err := decodeTask(row)
+		for start := 0; start < len(candidates); start += limit {
+			ids := make([]string, 0, limit)
+			for _, c := range candidates[start:min(start+limit, len(candidates))] {
+				ids = append(ids, store.Lit(c.id))
+			}
+			rows, err := tx.Query("SELECT * FROM `tasks` WHERE id IN (" + strings.Join(ids, ", ") + ")")
 			if err != nil {
 				return err
 			}
-			if err := r.openProposal(tx, p, task, row.Bytes("payload")); err != nil {
-				return err
+			byID := make(map[string]store.Row, len(rows))
+			for _, row := range rows {
+				byID[row.Str("id")] = row
 			}
-			ref := task.ObjectID
-			if f.RelatedField != "" {
-				if value, ok := unwrap(task.Payload[f.RelatedField]).(string); ok && value != "" {
-					ref = value
+			for _, c := range candidates[start:min(start+limit, len(candidates))] {
+				row := byID[c.id]
+				if row == nil {
+					continue
 				}
-			}
-			if ref != "" && f.RelatedClass != "" {
-				if _, cached := related[ref]; !cached {
-					projection, err := r.readProjection(tx, p, f.RelatedClass, ref)
-					if err != nil {
-						return err
+				entry, err := r.taskSummary(tx, p, f, row, related, links)
+				if err != nil {
+					return err
+				}
+				if term != "" {
+					if !entry.matches(term, f.SearchFields) {
+						continue
 					}
-					related[ref] = projection
+					page.Total++
+					if page.Total <= offset || len(page.Tasks) == limit {
+						continue
+					}
 				}
-			}
-			entry := TaskSummary{Task: task, Related: related[ref]}
-			entry.Links, err = r.projectionLinks(tx, p, f.Links, entry.Payload, entry.Related, links)
-			if err != nil {
-				return err
-			}
-			if term != "" {
-				if !entry.matches(term, f.SearchFields) {
-					continue
+				if entry.Supersedes, err = supersededBy(tx, entry.TxID); err != nil {
+					return err
 				}
-				page.Total++
-				if page.Total <= offset || len(page.Tasks) == limit {
-					continue
-				}
+				page.Tasks = append(page.Tasks, entry)
 			}
-			if entry.Supersedes, err = supersededBy(tx, task.TxID); err != nil {
-				return err
-			}
-			page.Tasks = append(page.Tasks, entry)
 		}
 		return nil
 	})
@@ -128,6 +221,35 @@ func (r *Register) ListTaskPage(p *auth.Principal, f TaskFilter) (TaskPage, erro
 		page.NextOffset = &next
 	}
 	return page, err
+}
+
+func (r *Register) taskSummary(tx *store.Tx, p *auth.Principal, f TaskFilter, row store.Row,
+	related map[string]map[string]any, links projectionCache) (TaskSummary, error) {
+	task, err := decodeTask(row)
+	if err != nil {
+		return TaskSummary{}, err
+	}
+	if err := r.openProposal(tx, p, task, row.Bytes("payload")); err != nil {
+		return TaskSummary{}, err
+	}
+	ref := task.ObjectID
+	if f.RelatedField != "" {
+		if value, ok := unwrap(task.Payload[f.RelatedField]).(string); ok && value != "" {
+			ref = value
+		}
+	}
+	if ref != "" && f.RelatedClass != "" {
+		if _, cached := related[ref]; !cached {
+			projection, err := r.readProjection(tx, p, f.RelatedClass, ref)
+			if err != nil {
+				return TaskSummary{}, err
+			}
+			related[ref] = projection
+		}
+	}
+	entry := TaskSummary{Task: task, Related: related[ref]}
+	entry.Links, err = r.projectionLinks(tx, p, f.Links, entry.Payload, entry.Related, links)
+	return entry, err
 }
 
 // decidedWorkflows names the workflows the acting role may decide.
