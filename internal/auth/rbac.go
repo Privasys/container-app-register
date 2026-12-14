@@ -6,6 +6,7 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -45,6 +46,33 @@ const (
 
 // membersOn is the prefix of the members permission narrowed to a role.
 const membersOn = PermMembers + ":"
+
+// Acts an access level's deny list can take away that no permission
+// gates: inviting through the pack's invitation rules (or by the members
+// permissions), bringing a record in from a source, uploading a
+// document, and answering a two-party proposal as its named counterparty.
+const (
+	DenyInvite = "invite"
+	DenyImport = "import"
+	DenyUpload = "upload"
+	DenyAccept = "accept"
+)
+
+// DenyWords are the deny entries that name an act, not a permission.
+var DenyWords = []string{DenyInvite, DenyImport, DenyUpload, DenyAccept}
+
+// Denies says whether a deny list takes a permission away. An entry
+// takes away the permission it names exactly; a bare verb, or the verb
+// with ":*", takes away the verb over every name.
+func Denies(deny []string, perm string) bool {
+	verb, _, _ := strings.Cut(perm, ":")
+	for _, d := range deny {
+		if d == perm || d == verb || d == verb+":*" {
+			return true
+		}
+	}
+	return false
+}
 
 // RoleSpec is one role in a register's role model, declared by the
 // schema pack.
@@ -162,9 +190,18 @@ type Principal struct {
 	Approval *Approval `json:"-"`
 
 	perms map[string]bool
+	// Level is the access level the caller holds in their organisation,
+	// when one narrows what its roles give them.
+	Level string `json:"level,omitempty"`
+
 	// acting is the role the caller acts under: a narrowed members
 	// permission counts only under the role that carries it.
 	acting *RoleSpec
+	// levelTitle, withheld and withheldFrom are the level's title, its
+	// deny list and the roles it applies to: the title names the level in
+	// a refusal, and all three resolve the same person under another role.
+	levelTitle             string
+	withheld, withheldFrom []string
 }
 
 // ErrNoRole is returned for a caller who is who they say they are and
@@ -218,6 +255,14 @@ func (m *Model) Resolve(id *Identity, tenant, requestedRole string) (*Principal,
 		Tenant: tenant, Roles: names, Acting: acting,
 		perms: map[string]bool{}, acting: m.roles[acting],
 	}
+	if len(id.Withheld) > 0 && len(id.WithheldFrom) > 0 {
+		p.Level, p.levelTitle = id.Level, id.LevelTitle
+		if p.levelTitle == "" {
+			p.levelTitle = id.Level
+		}
+		p.withheld = append([]string(nil), id.Withheld...)
+		p.withheldFrom = append([]string(nil), id.WithheldFrom...)
+	}
 	if p.Display == "" {
 		p.Display = id.Sub
 	}
@@ -226,11 +271,64 @@ func (m *Model) Resolve(id *Identity, tenant, requestedRole string) (*Principal,
 		if spec.PII {
 			p.PII = true
 		}
-		for _, perm := range spec.Permissions {
+		for _, perm := range p.permissionsOf(spec) {
 			p.perms[perm] = true
 		}
 	}
+	// What the acting role carries is narrowed the same way, so a level
+	// that takes away managing members takes it away under every role.
+	if p.acting != nil && slices.Contains(p.withheldFrom, p.acting.Name) {
+		narrowed := *p.acting
+		narrowed.Permissions = p.permissionsOf(p.acting)
+		p.acting = &narrowed
+	}
 	return p, nil
+}
+
+// permissionsOf is what a role gives this caller: all of its permissions,
+// less those the caller's level withholds when they hold the role only
+// through their organisation.
+func (p *Principal) permissionsOf(spec *RoleSpec) []string {
+	if !slices.Contains(p.withheldFrom, spec.Name) {
+		return spec.Permissions
+	}
+	out := make([]string, 0, len(spec.Permissions))
+	for _, perm := range spec.Permissions {
+		if !Denies(p.withheld, perm) {
+			out = append(out, perm)
+		}
+	}
+	return out
+}
+
+// Withholds says whether the caller's level takes away something that is
+// not a permission, such as DenyInvite. Like a permission, it is taken
+// away only under a role the level narrows: acting under a role held in
+// person or by appointment, the caller keeps it.
+func (p *Principal) Withholds(what string) bool {
+	return slices.Contains(p.withheld, what) && slices.Contains(p.withheldFrom, p.Acting)
+}
+
+// WithholdsInPerson says whether the caller's level takes away an act
+// they do as themselves, whatever role they act under: answering a
+// two-party proposal as its named counterparty.
+func (p *Principal) WithholdsInPerson(what string) bool {
+	return len(p.withheldFrom) > 0 && slices.Contains(p.withheld, what)
+}
+
+// Narrowing puts on an identity the level this principal was resolved
+// with, to resolve the same person under another role.
+func (p *Principal) Narrowing(id *Identity) {
+	id.Level, id.LevelTitle, id.Withheld, id.WithheldFrom = p.Level, p.levelTitle, p.withheld, p.withheldFrom
+}
+
+// Refusal says why the caller may not do something: the acting role, and
+// the access level when one narrows it.
+func (p *Principal) Refusal() string {
+	if p.Level == "" {
+		return p.Acting
+	}
+	return fmt.Sprintf("%s, at access level %s,", p.Acting, p.levelTitle)
 }
 
 // Can reports whether the principal holds a bare permission.

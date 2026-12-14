@@ -446,6 +446,28 @@ var baseTables = []tableDDL{
 		},
 	},
 	{
+		// The access level a person holds in their organisation, when one
+		// narrows what its roles give them. No row, no level.
+		name: "affiliation_levels",
+		ddl: `CREATE TABLE ` + "`affiliation_levels`" + ` (
+			tenant VARCHAR(64) NOT NULL,
+			sub VARCHAR(256) NOT NULL,
+			organisation VARCHAR(191) NOT NULL,
+			level VARCHAR(64) NOT NULL,
+			since BIGINT NOT NULL,
+			txid CHAR(64) NOT NULL,
+			PRIMARY KEY (tenant, sub, organisation)
+		)`,
+	},
+	{
+		// The access level an invitation into an organisation gives.
+		name: "invite_levels",
+		ddl: `CREATE TABLE ` + "`invite_levels`" + ` (
+			id VARCHAR(32) PRIMARY KEY,
+			level VARCHAR(64) NOT NULL
+		)`,
+	},
+	{
 		// Who an emailed invitation is for, sealed under a key of the
 		// invitation's own, which goes when the invitation is finished.
 		name: "invite_recipients",
