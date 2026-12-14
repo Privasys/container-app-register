@@ -40,6 +40,7 @@ tags:
   - name: Keys
   - name: Operations
   - name: Membership
+  - name: Insights
 
 paths:
   /health:
@@ -616,6 +617,44 @@ paths:
       summary: The register's Ed25519 verification key
       responses:
         "200": { description: OK }
+
+  /api/v1/insights/reports:
+    post:
+      tags: [Insights]
+      summary: Send a batch of usage reports from a signed-in page
+      description: >-
+        Counts of how a page was used: screens, regions, actions and outcomes
+        as words from the application's vocabulary, never content. Checked for
+        shape only (strict, at most 16 KiB, every word lower case), folded
+        into the day's counts for the tenant and not kept as sent. Who sent it
+        is used for a rate limit, in memory, and written nowhere; a batch sent
+        twice counts once.
+      responses:
+        "200": { description: "{received: true}" }
+        "400": { description: The batch is not a usage report }
+        "404": { description: This register keeps no usage reports }
+        "429": { description: Too many reports from one person }
+
+  /api/v1/insights:
+    get:
+      tags: [Insights]
+      summary: Usage counts over a period, for a role holding insights
+      description: >-
+        Rows of counts per screen, revision and signal, and seconds in view
+        per screen. Vocabularies and revisions are never merged. Any row under
+        the threshold (5) is held back and counted in quality.held; seconds
+        are served only for screens viewed at least that often.
+      parameters:
+        - { name: period, in: query, schema: { type: string, enum: [7d, 30d], default: 30d } }
+        - { name: through, in: query, schema: { type: string, format: date } }
+        - { name: view, in: query, schema: { type: string } }
+        - { name: role, in: query, schema: { type: string } }
+        - { name: band, in: query, schema: { type: string } }
+        - { name: build, in: query, schema: { type: string } }
+      responses:
+        "200": { description: "{from, through, threshold, quality, rows, seconds}" }
+        "403": { description: The acting role does not hold insights }
+        "404": { description: This register keeps no usage reports }
 
   /api/v1/audit/lineage:
     get:

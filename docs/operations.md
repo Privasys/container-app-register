@@ -284,6 +284,18 @@ healthy and is its evidence current":
 Logs are structured JSON on standard output, one line per request,
 without bodies: a register's request bodies are the register's data.
 
+### Usage insight
+
+A register can keep counts of how its pages are used, for the people who
+run the service: which screens are opened, where people go back, cancel
+or repeat an error. Signed-in pages send labelled counts to
+`POST /api/v1/insights/reports`; a role whose permissions include
+`insights` reads them at `GET /api/v1/insights`. The register checks the
+shape only, folds each batch into the day's counts per tenant, in
+`insights/` on the sealed volume beside the ledger, and keeps nothing that
+names who sent it. Counts are kept two years, never enter the ledger, and
+any figure resting on fewer than five contributions is held back.
+
 ## Upgrading
 
 An upgrade changes the measurement, so the app owner approves the new

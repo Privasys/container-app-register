@@ -41,6 +41,9 @@ const (
 	// people on its members list, where the pack shows them at all. An
 	// organisation's administrators read their own people's without it.
 	PermMemberEmails = "member_emails"
+	// PermInsights reads the counts of how an app's pages are used
+	// (internal/insights). Anyone signed in sends them; only this reads them.
+	PermInsights = "insights"
 )
 
 // membersOn is the prefix of the members permission narrowed to a role.
