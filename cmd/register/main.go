@@ -101,9 +101,12 @@ func run(log *slog.Logger) error {
 			return err
 		}
 		server.Documents = filepath.Join(cfg.DataDir, "documents")
-		// So do the counts of how the pages are used (internal/insights).
-		if server.Insights, err = insights.Open(filepath.Join(cfg.DataDir, "insights"), 0); err != nil {
-			return err
+		// So do the counts of how the pages are used, where they are kept
+		// (internal/insights).
+		if cfg.Insights {
+			if server.Insights, err = insights.Open(filepath.Join(cfg.DataDir, "insights"), 0); err != nil {
+				return err
+			}
 		}
 	}
 	server.Standby = app.standbyStatus

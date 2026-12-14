@@ -107,6 +107,10 @@ type Config struct {
 	// on a direct adopter name, in order (github, google, microsoft,
 	// linkedin). Empty offers every provider the identity provider has.
 	SignInProviders []string
+
+	// Insights keeps counts of how the signed-in pages are used, and tells
+	// the pages to send them (internal/insights). Off unless "on".
+	Insights bool
 }
 
 // Modes.
@@ -134,6 +138,7 @@ func Load() (*Config, error) {
 		Sources:            os.Getenv("REGISTER_SOURCES"),
 		WebDir:             env("REGISTER_WEB_DIR", "/web"),
 		SignInProviders:    list(os.Getenv("REGISTER_SIGNIN_PROVIDERS")),
+		Insights:           os.Getenv("REGISTER_INSIGHTS") == "on",
 		SiteDir:            os.Getenv("REGISTER_SITE_DIR"),
 		ClientID:           os.Getenv("REGISTER_CLIENT_ID"),
 		PackPath:           os.Getenv("REGISTER_PACK"),

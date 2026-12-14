@@ -90,6 +90,10 @@ func (s *Server) appConfig(w http.ResponseWriter, r *http.Request) {
 	if len(s.SignInProviders) > 0 {
 		doc["providers"] = s.SignInProviders
 	}
+	// Where usage reports are kept, the signed-in pages send them.
+	if s.Insights != nil {
+		doc["insights"] = "register"
+	}
 	cfg, _ := json.Marshal(doc)
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")

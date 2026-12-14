@@ -5,6 +5,7 @@ package api
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -35,6 +36,17 @@ func TestUsageReportsAreReadAsCounts(t *testing.T) {
 		}
 	}
 	srv.Ready(reg, auth.DevVerifier{})
+
+	// The pages learn from the runtime config that reports are kept.
+	resp, err := ts.Client().Get(ts.URL + "/app-config.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(config), `"insights":"register"`) {
+		t.Errorf("the runtime config does not say reports are kept: %s", config)
+	}
 
 	send := func(n int, screen string) int {
 		status, _ := call(t, ts, http.MethodPost, "/api/v1/insights/reports", "sub-clerk", fmt.Sprintf(
@@ -86,5 +98,14 @@ func TestUsageReportsAreNotKeptWithoutAStore(t *testing.T) {
 	srv.Ready(reg, auth.DevVerifier{})
 	if status, _ := call(t, ts, http.MethodPost, "/api/v1/insights/reports", "sub-clerk", `{}`); status != http.StatusNotFound {
 		t.Errorf("answered %d", status)
+	}
+	resp, err := ts.Client().Get(ts.URL + "/app-config.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if strings.Contains(string(config), "insights") {
+		t.Errorf("the runtime config asks for reports nobody keeps: %s", config)
 	}
 }

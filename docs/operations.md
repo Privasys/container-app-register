@@ -286,9 +286,10 @@ without bodies: a register's request bodies are the register's data.
 
 ### Usage insight
 
-A register can keep counts of how its pages are used, for the people who
-run the service: which screens are opened, where people go back, cancel
-or repeat an error. Signed-in pages send labelled counts to
+With `REGISTER_INSIGHTS=on`, a register keeps counts of how its pages are
+used, for the people who run the service: which screens are opened, where people go back, cancel
+or repeat an error. Its runtime configuration then carries
+`insights: "register"`, and signed-in pages send labelled counts to
 `POST /api/v1/insights/reports`; a role whose permissions include
 `insights` reads them at `GET /api/v1/insights`. The register checks the
 shape only, folds each batch into the day's counts per tenant, in
