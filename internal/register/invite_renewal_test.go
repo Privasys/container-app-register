@@ -132,4 +132,41 @@ func TestARenewalIsTheIssuingPartysAndLikeForLike(t *testing.T) {
 	if _, _, err := h.reg.Invite(operator, register.InviteRequest{Renews: "0000000000000000", Role: "police"}); err == nil {
 		t.Error("renewing an invitation that does not exist was accepted")
 	}
+
+	// A used invitation has nothing left to renew.
+	h.tick()
+	used, secret, err := h.reg.Invite(operator, register.InviteRequest{Role: "police", Organisation: "ORG-A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.tick()
+	if _, _, err := h.reg.RedeemInvite("gov", "sub-a2", used.ID, secret); err != nil {
+		t.Fatal(err)
+	}
+	h.tick()
+	if _, _, err := h.reg.Invite(operator, register.InviteRequest{Role: "police", Organisation: "ORG-A", Renews: used.ID}); err == nil ||
+		!strings.Contains(err.Error(), "was used") {
+		t.Errorf("renewing a used invitation: %v", err)
+	}
+}
+
+// A renewal of an invitation to an appointment is to the same appointment.
+func TestARenewalIsForTheSameAppointment(t *testing.T) {
+	h := newHarnessWith(t, t.TempDir(), carPackWithAppointments(t, nil))
+	manager, _ := setUpFleets(t, h)
+	record(t, h, "appoint_driver", map[string]any{"ref": "DA-3", "fleet_number": "F-1"})
+	h.tick()
+	old, _, err := h.reg.Invite(manager, register.InviteRequest{Role: "designated_driver", Appointment: "DA-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.tick()
+	if _, _, err := h.reg.Invite(manager, register.InviteRequest{Role: "designated_driver", Appointment: "DA-3", Renews: old.ID}); err == nil ||
+		!strings.Contains(err.Error(), "a renewal is for the appointment") {
+		t.Errorf("a renewal for another appointment: %v", err)
+	}
+	h.tick()
+	if renewal, _, err := h.reg.Invite(manager, register.InviteRequest{Role: "designated_driver", Appointment: "DA-1", Renews: old.ID}); err != nil || renewal.Renews != old.ID {
+		t.Errorf("a renewal for the same appointment: %+v %v", renewal, err)
+	}
 }
