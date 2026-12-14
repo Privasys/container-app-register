@@ -50,7 +50,7 @@ func TestUsageReportsAreReadAsCounts(t *testing.T) {
 
 	send := func(n int, screen string) int {
 		status, _ := call(t, ts, http.MethodPost, "/api/v1/insights/reports", "sub-clerk", fmt.Sprintf(
-			`{"vocabulary":4,"build":"1.0.0","journey":"%032x","sequence":1,"dropped":0,"reports":[{"screen":%q,"revision":1,"view":"continuous","role":"clerk","band":"laptop","sequence":1,"visibleSeconds":3,"activeSeconds":1,"signals":[{"kind":"view","from":"page","to":"page","action":"none","outcome":"success","bucket":0,"count":1}]}]}`,
+			`{"vocabulary":4,"build":"1.0.0","journey":"%032x","sequence":1,"dropped":0,"reports":[{"screen":%q,"revision":1,"view":"compact","role":"clerk","band":"laptop","sequence":1,"visibleSeconds":3,"activeSeconds":1,"signals":[{"kind":"view","from":"page","to":"page","action":"none","outcome":"success","bucket":0,"count":1}]}]}`,
 			n, screen))
 		return status
 	}

@@ -15,7 +15,7 @@ func batch(journey string, sequence int, screen string) *Batch {
 	return &Batch{
 		Vocabulary: 4, Build: "1.0.0", Journey: journey, Sequence: sequence,
 		Reports: []Report{{
-			Screen: screen, Revision: 1, View: "continuous", Role: "clerk", Band: "laptop",
+			Screen: screen, Revision: 1, View: "compact", Role: "clerk", Band: "laptop",
 			Sequence: 1, VisibleSeconds: 12, ActiveSeconds: 8,
 			Signals: []Signal{{Kind: "view", From: "page", To: "page", Action: "none", Outcome: "success", Bucket: 1, Count: 1}},
 		}},
@@ -59,7 +59,7 @@ func TestCountsAreKeptAndSmallOnesHeldBack(t *testing.T) {
 	if len(a.Seconds) != 1 || a.Seconds[0].Visible != 60 {
 		t.Errorf("seconds %+v", a.Seconds)
 	}
-	if a, _ := s.Read("gov", today, today, Filter{View: "standard"}); len(a.Rows) != 0 {
+	if a, _ := s.Read("gov", today, today, Filter{View: "full"}); len(a.Rows) != 0 {
 		t.Errorf("another view's counts were served: %+v", a.Rows)
 	}
 	if a, _ := s.Read("other", today, today, Filter{}); len(a.Rows) != 0 {
@@ -88,7 +88,7 @@ func TestCountsAreKeptAndSmallOnesHeldBack(t *testing.T) {
 }
 
 func TestABatchIsStrict(t *testing.T) {
-	good := `{"vocabulary":4,"build":"1.0.0","journey":"` + journeyID(0) + `","sequence":1,"dropped":0,"reports":[{"screen":"/records","revision":1,"view":"continuous","role":"clerk","band":"laptop","sequence":1,"visibleSeconds":3,"activeSeconds":1,"signals":[]}]}`
+	good := `{"vocabulary":4,"build":"1.0.0","journey":"` + journeyID(0) + `","sequence":1,"dropped":0,"reports":[{"screen":"/records","revision":1,"view":"compact","role":"clerk","band":"laptop","sequence":1,"visibleSeconds":3,"activeSeconds":1,"signals":[]}]}`
 	if _, err := Decode(strings.NewReader(good)); err != nil {
 		t.Fatalf("a good batch was refused: %v", err)
 	}
