@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Privasys/container-app-register/internal/auth"
 	"github.com/Privasys/container-app-register/internal/checkpoint"
@@ -53,11 +52,14 @@ func (r *Register) ListObjects(p *auth.Principal, f ListFilter) ([]ObjectSummary
 	return r.listObjects(p, f, nil)
 }
 
-// ListObjectsWithCount returns the total for the caller's filtered scope.
-func (r *Register) ListObjectsWithCount(p *auth.Principal, f ListFilter) ([]ObjectSummary, int, error) {
-	var total int
-	rows, err := r.listObjects(p, f, &total)
-	return rows, total, err
+// ListObjectsWithCount returns the total for the caller's filtered scope,
+// counted as far as listCap: capped says there are more.
+func (r *Register) ListObjectsWithCount(p *auth.Principal, f ListFilter) (rows []ObjectSummary, total int, capped bool, err error) {
+	rows, err = r.listObjects(p, f, &total)
+	if total > listCap {
+		total, capped = listCap, true
+	}
+	return rows, total, capped, err
 }
 
 func (r *Register) listObjects(p *auth.Principal, f ListFilter, total *int) ([]ObjectSummary, error) {
@@ -82,9 +84,6 @@ func (r *Register) listObjects(p *auth.Principal, f ListFilter, total *int) ([]O
 		indexed = false
 	}
 	scoped := len(r.pk.ScopesFor(class.Name, p.Acting)) > 0
-	if total != nil && scoped {
-		indexed = false
-	}
 	// joined says whether a condition or the order reads the query table;
 	// selective says whether SQL serves the listing.
 	joined, selective := false, !indexed
@@ -173,7 +172,9 @@ func (r *Register) listObjects(p *auth.Principal, f ListFilter, total *int) ([]O
 			if joined {
 				from += " JOIN " + store.Ident(class.QueryTable()) + " AS q ON q.object_id = o.id AND q.tenant = o.tenant"
 			}
-			rows, err := r.st.Query("SELECT COUNT(*) AS n FROM " + from + " WHERE " + where)
+			// Counted only as far as the cap, so a broad filter never has
+			// SQL count the whole class.
+			rows, err := r.st.Query(fmt.Sprintf("SELECT COUNT(*) AS n FROM (SELECT o.id FROM %s WHERE %s LIMIT %d) AS c", from, where, listCap+1))
 			if err != nil {
 				return nil, err
 			}
@@ -641,13 +642,14 @@ type LogPage struct {
 	Transactions []*model.Transaction `json:"transactions"`
 	Count        int                  `json:"count"`
 	Total        int                  `json:"total"`
-	At           uint64               `json:"at"`
-	NextBefore   uint64               `json:"next_before,omitempty"`
-	Days         map[string]int       `json:"days,omitempty"`
+	// TotalCapped says the selection holds more than Total.
+	TotalCapped bool   `json:"total_capped,omitempty"`
+	At          uint64 `json:"at"`
+	NextBefore  uint64 `json:"next_before,omitempty"`
 }
 
 // ListLogPage fixes the upper sequence for the life of a filtered listing.
-func (r *Register) ListLogPage(p *auth.Principal, f LogFilter, summaries bool) (LogPage, error) {
+func (r *Register) ListLogPage(p *auth.Principal, f LogFilter) (LogPage, error) {
 	page := LogPage{Transactions: []*model.Transaction{}}
 	if !p.Can(auth.PermExplorer) {
 		return page, fmt.Errorf("%s may not read the transaction log", p.Acting)
@@ -663,20 +665,15 @@ func (r *Register) ListLogPage(p *auth.Principal, f LogFilter, summaries bool) (
 	countFilter := f
 	countFilter.Before = 0
 	where := logSelection(p, countFilter)
-	counts, err := r.st.Query("SELECT COUNT(DISTINCT t.seq) AS n" + where)
+	// Counted only as far as the cap: the log of a whole tenant is never
+	// read to give a number.
+	counts, err := r.st.Query(fmt.Sprintf("SELECT COUNT(*) AS n FROM (SELECT DISTINCT t.seq%s LIMIT %d) AS c", where, listCap+1))
 	if err != nil {
 		return page, err
 	}
 	page.Total = int(counts[0].Int("n"))
-	if summaries {
-		counts, err := r.st.Query("SELECT FLOOR(t.created_at / 86400) AS day, COUNT(DISTINCT t.seq) AS n" + where + " GROUP BY FLOOR(t.created_at / 86400)")
-		if err != nil {
-			return page, err
-		}
-		page.Days = map[string]int{}
-		for _, row := range counts {
-			page.Days[time.Unix(row.Int("day")*86400, 0).UTC().Format(time.DateOnly)] = int(row.Int("n"))
-		}
+	if page.Total > listCap {
+		page.Total, page.TotalCapped = listCap, true
 	}
 	entries, err := r.Log(p, f)
 	if err != nil {

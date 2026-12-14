@@ -666,14 +666,18 @@ func (s *Server) listRecords(req *request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		records, total, err := req.reg.ListObjectsWithCount(req.p, filter)
+		records, total, capped, err := req.reg.ListObjectsWithCount(req.p, filter)
 		if err != nil {
 			return nil, err
 		}
 		if err := req.reg.LinkObjectSummaries(req.p, records, links); err != nil {
 			return nil, err
 		}
-		return map[string]any{"records": records, "count": len(records), "total": total}, nil
+		out := map[string]any{"records": records, "count": len(records), "total": total}
+		if capped {
+			out["total_capped"] = true
+		}
+		return out, nil
 	}
 	records, err := req.reg.ListObjects(req.p, filter)
 	if err != nil {
@@ -843,7 +847,7 @@ func (s *Server) log_(req *request) (any, error) {
 		filter.Role, filter.Kind = "", ""
 		filter.At = uint64(max(0, int64Param(req.r, "at")))
 		filter.Before = uint64(max(0, int64Param(req.r, "before")))
-		page, err := req.reg.ListLogPage(req.p, filter, boolParam(req.r, "summary"))
+		page, err := req.reg.ListLogPage(req.p, filter)
 		if err != nil {
 			return nil, err
 		}
