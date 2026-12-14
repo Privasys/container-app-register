@@ -475,7 +475,7 @@ func (r *Register) Invite(p *auth.Principal, req InviteRequest) (*Invite, string
 		var renew *inviteRenewal
 		if req.Renews != "" {
 			var err error
-			if renew, err = r.renewalOf(tx, p, req.Renews); err != nil {
+			if renew, err = r.renewalOf(tx, p, req.Renews, req.To); err != nil {
 				return err
 			}
 		}

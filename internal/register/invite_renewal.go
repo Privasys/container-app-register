@@ -5,6 +5,7 @@ package register
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/Privasys/container-app-register/internal/auth"
 	"github.com/Privasys/container-app-register/internal/model"
@@ -26,9 +27,11 @@ type inviteRenewal struct {
 }
 
 // renewalOf finds the invitation id that the caller would renew, and
-// refuses it unless the caller's party issued it, nobody has used it and
-// nothing has renewed it yet.
-func (r *Register) renewalOf(tx *store.Tx, p *auth.Principal, id string) (*inviteRenewal, error) {
+// refuses it unless the caller's party issued it, nobody has used it,
+// nothing has renewed it yet, and the renewal is for the same person: an
+// emailed invitation is renewed by email to the same address, while the
+// register still holds it, and a link by a link.
+func (r *Register) renewalOf(tx *store.Tx, p *auth.Principal, id string, to *InviteRecipient) (*inviteRenewal, error) {
 	row, err := tx.QueryOne("SELECT * FROM `invites` WHERE id = " + store.Lit(id) +
 		" AND tenant = " + store.Lit(p.Tenant))
 	if err != nil {
@@ -58,7 +61,38 @@ func (r *Register) renewalOf(tx *store.Tx, p *auth.Principal, id string) (*invit
 	if old.RenewedBy != "" {
 		return nil, fmt.Errorf("invitation %s is already renewed, by invitation %s", id, old.RenewedBy)
 	}
+	if err := r.samePerson(tx, id, to); err != nil {
+		return nil, err
+	}
 	return &inviteRenewal{old: old}, nil
+}
+
+// samePerson refuses a renewal that is not for the person the invitation
+// was for. Who an emailed invitation was for is destroyed once it expires
+// or is withdrawn; from then on it cannot be renewed, only issued afresh.
+// The refusals never say the address.
+func (r *Register) samePerson(tx *store.Tx, id string, to *InviteRecipient) error {
+	row, err := tx.QueryOne("SELECT * FROM `invite_recipients` WHERE id = " + store.Lit(id))
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		if to != nil {
+			return fmt.Errorf("invitation %s was issued as a link: a renewal of it is a link too", id)
+		}
+		return nil
+	}
+	was, readable, err := r.openRecipient(tx, row)
+	if err != nil {
+		return err
+	}
+	if !readable {
+		return fmt.Errorf("invitation %s no longer holds who it was for: issue a new invitation instead of renewing it", id)
+	}
+	if to == nil || !strings.EqualFold(strings.TrimSpace(to.Email), strings.TrimSpace(was.Email)) {
+		return fmt.Errorf("a renewal of invitation %s goes to the person it was for: send it to the same address", id)
+	}
+	return nil
 }
 
 // matches refuses a renewal that is not for the organisation, role and
