@@ -22,6 +22,10 @@ type Affiliation struct {
 	Organisation string `json:"organisation"`
 	Admin        bool   `json:"admin"`
 	Since        int64  `json:"since"`
+	// Level is the access level the person holds there, when one narrows
+	// what the organisation's roles give them; it applies only while they
+	// are not an administrator.
+	Level string `json:"level,omitempty"`
 	// Roles are the roles the organisation holds, which its members inherit.
 	Roles []string `json:"organisation_roles"`
 }
@@ -39,6 +43,9 @@ func (r *Register) affiliationsIn(tx *store.Tx, tenant, sub string) ([]Affiliati
 	for _, row := range rows {
 		a := decodeAffiliation(row)
 		if a.Roles, err = r.organisationRolesIn(tx, tenant, a.Organisation); err != nil {
+			return nil, err
+		}
+		if a.Level, err = r.levelIn(tx, tenant, a.Sub, a.Organisation); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -142,9 +149,20 @@ func (r *Register) affiliatesIn(tx *store.Tx, tenant, organisation string) ([]Af
 	if err != nil {
 		return nil, err
 	}
+	levels, err := tx.Query("SELECT sub, level FROM `affiliation_levels` WHERE tenant = " + store.Lit(tenant) +
+		" AND organisation = " + store.Lit(organisation))
+	if err != nil {
+		return nil, err
+	}
+	levelOf := map[string]string{}
+	for _, row := range levels {
+		levelOf[row.Str("sub")] = row.Str("level")
+	}
 	out := make([]Affiliation, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, decodeAffiliation(row))
+		a := decodeAffiliation(row)
+		a.Level = levelOf[a.Sub]
+		out = append(out, a)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Since < out[j].Since })
 	return out, nil

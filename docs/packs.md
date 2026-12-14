@@ -318,6 +318,20 @@ carries `revoked_at`, `revoked_by` and `revoked_reason`, and
 carries the reason in its body and relates to `invite:<id>`. The reason is
 kept for good and cannot be erased: say why without naming anyone.
 Invitations withdrawn before these were kept carry none of them.
+An emailed invitation is reminded once by the register, a week after it was
+issued, if it is still open. The party that issued it may also remind the
+person by hand with `POST /api/v1/invites/{id}/remind`, while it is open and
+holds who it is for, at most once a day (the register's own reminder counts),
+and the register's own reminder is not sent after one by hand. The reminder
+goes through the same sender, an `invite.remind` transaction relates to
+`invite:<id>` and names who sent it, and the answer is `{"invite"}`. If the
+sender refuses, the call fails with its error (502) and nothing is recorded;
+once the sender takes it, the reminder is recorded even if the invitation
+was answered meanwhile. The two reminders never both go out.
+Each emailed invitation carries `reminded_at`, when the person was last
+reminded, for whoever lists it. The register does not know whether an email
+arrived: undeliverable reports go to the sending mailbox, which it does not
+read.
 `GET /api/v1/organisations/{key}/members` carries each person's recorded
 name as `display`.
 
@@ -359,6 +373,59 @@ answering needs someone outside it to name one: a role with
 The reason is kept in the transaction, which relates to the organisation.
 Standing an administrator down, removing a person and reading the
 organisation's people stay as they are.
+
+#### Access levels
+
+An organisation's administrators give each of its people an access level,
+"Read only" or "Read and write" for instance, which the pack declares:
+
+```json
+"organisations": {
+  "class": "organisation",
+  "default_level": "read_only",
+  "levels": [
+    {"name": "read_only", "title": "Read only",
+     "deny": ["propose", "approve", "members", "invite", "import", "upload", "accept"]},
+    {"name": "read_write", "title": "Read and write", "deny": []}
+  ]
+}
+```
+
+A level only takes away, and only from the roles a person holds through
+their organisation (`organisation_roles` narrows that to some of them):
+a role granted in person or given by an appointment keeps everything.
+Each `deny` entry removes a permission as the roles list it: a bare verb
+or `verb:*` removes the verb over every name, `verb:name` that one
+permission (refused when a narrowed role grants the verb over every
+name, since it would remove nothing). Four words remove acts no
+permission gates: `invite` (through the pack's invitation rules too),
+`import` (from a source), `upload` (a document), and `accept`:
+answering a two-party proposal as its named counterparty, accepting or
+declining. The first three are removed while the person acts under a
+narrowed role; `accept` is the person's own answer, so it is removed
+whatever role they act under. The pack is refused when an entry is
+neither one of the four words nor a verb some role grants, so a
+misspelt entry cannot leave a level taking nothing away. An
+administrator acts whatever their level, so an organisation always has
+someone who can, and a person with no level keeps everything, as before
+levels. A person whose level the pack no longer declares keeps nothing
+their organisation's roles give, nor any of the four acts, until an
+administrator gives them a declared level.
+
+An invitation into an organisation may name a level (`"level"` on
+`POST /api/v1/invites`), when the inviter administers the organisation
+or holds the bare `members` permission; anyone else who may invite
+names none. One that names none gives `default_level`, where that
+narrows one of the organisation's roles. The organisation's first
+person administers it and is invited at no level. The level is
+the person's once they join, shown on their affiliation (`level`) and
+on the organisation's members list. Its administrators, and the bare
+`members` permission, change it with
+`POST /api/v1/organisations/{key}/levels`, `{"sub", "level", "reason"}`,
+an empty level removing it; the change is an `affiliation.level`
+transaction relating to the organisation. `GET /api/v1/me` carries the
+caller's level on the principal, the declared `levels` and the
+`default_level`, and a refusal names the level that caused it.
 
 Every change to an organisation's membership relates to it by ref,
 `{"type": "relates", "target": "organisation:<key>"}`: an invitation into
