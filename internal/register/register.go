@@ -93,6 +93,10 @@ type Register struct {
 	// presence remembers who has which proposal open, in memory only.
 	presence presenceBoard
 
+	// reminding holds the invitations whose reminder by hand is being
+	// sent, so two at once do not both write to the person.
+	reminding sync.Map
+
 	// mu guards the in-memory view of the last checkpoint. Ledger
 	// serialisation is the store's job.
 	mu       sync.RWMutex
