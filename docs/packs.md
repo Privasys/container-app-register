@@ -106,7 +106,7 @@ that is `pii`, because a natural key is an index term.
   "message": "Transfer {{object.natural_key}} to {{payload.buyer_reference}}",
   "counterparty": { "field": "buyer_sub", "prompt": "…" },
   "input":      { … },
-  "draft_list_fields": ["plate", "make"],
+  "draft_list_fields": ["buyer_reference", "price"],
   "conditions": [ … ],
   "effects":    [ … ]
 }
@@ -121,7 +121,7 @@ that is `pii`, because a natural key is an index term.
 | `counterparty` | Names the proposal property carrying a second party's subject. Only that party can accept, whatever roles they hold. |
 | `input` | A schema for proposals that carry something other than a whole record. Without it, `create`, `update` and `correct` validate the payload against the class schema at proposal time. |
 | `message` | The commit-summary template. Required: a workflow that cannot say what it did has no business committing. |
-| `draft_list_fields` | Properties of the class that `GET /api/v1/drafts` shows for each draft of this workflow, as `"summary": {"plate": "…", "make": "…"}`, so a list can be sorted or grouped without reading each draft. Only the properties present in the draft are shown, and nothing else of the payload; the summary is `{}` when there are none. The list is served only to the drafts' owner, as before. The pack is refused when a field is not a property of the class, is named twice, or is personal data (`x-register.pii`). |
+| `draft_list_fields` | Properties of the payload that `GET /api/v1/drafts` shows for each draft of this workflow, as `"summary": {"buyer_reference": "…", "price": 9500}`, so a list can be sorted or grouped without reading each draft. The payload is the workflow's `input` when it declares one, otherwise the class. Only the properties present in the draft are shown, each a string of at most 256 bytes, a number or a boolean, and nothing else of the payload; the summary is `{}` when there are none. The list is served only to the drafts' owner, as before: the person, or every member of their organisation for its drafts. The pack is refused when a field is not a property of the payload, is not a string, number or boolean, is named twice, or is personal data (`x-register.pii`). |
 
 ### Work waiting for each role
 

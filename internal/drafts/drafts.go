@@ -200,6 +200,24 @@ func (s *Store) Delete(tenant, owner, id string) error {
 	return nil
 }
 
+// MaxSummaryValue bounds a string shown in a draft list's summary. A draft
+// is not checked against its schema until it is submitted, so what it
+// holds under a named property may be anything; the list shows only
+// single values, and short ones.
+const MaxSummaryValue = 256
+
+// summaryValue is what a list shows of one payload property: a string of
+// at most MaxSummaryValue bytes, a number or a boolean; nothing else.
+func summaryValue(v any) (any, bool) {
+	switch x := v.(type) {
+	case string:
+		return x, len(x) <= MaxSummaryValue
+	case float64, bool, json.Number:
+		return x, true
+	}
+	return nil, false
+}
+
 // List returns an owner's drafts without their payloads, newest first. Each
 // carries a summary of the payload properties fields names for its workflow,
 // when they are present; fields may be nil, for none.
@@ -225,7 +243,7 @@ func (s *Store) List(tenant, owner string, fields func(workflow string) []string
 		d.Summary = map[string]any{}
 		if fields != nil {
 			for _, f := range fields(d.Workflow) {
-				if v, ok := d.Payload[f]; ok {
+				if v, ok := summaryValue(d.Payload[f]); ok {
 					d.Summary[f] = v
 				}
 			}

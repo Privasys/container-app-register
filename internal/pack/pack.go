@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Privasys/container-app-register/internal/auth"
@@ -451,16 +452,29 @@ func (p *Pack) validate() error {
 			}
 			w.compiledInput = compiled
 		}
+		// A draft's payload has the shape of the workflow's input when it
+		// declares one, otherwise of the class: the fields are its own,
+		// and personal data by its own annotations.
+		shape, shapeName := class.compiled, "class "+strconv.Quote(class.Name)
+		if w.compiledInput != nil {
+			shape, shapeName = w.compiledInput, "its input"
+		}
 		seenField := map[string]bool{}
 		for _, field := range w.DraftListFields {
-			prop, ok := class.compiled.Properties[field]
+			prop, ok := shape.Properties[field]
 			if !ok {
-				return fmt.Errorf("pack: workflow %q lists draft field %q, which class %q does not declare",
-					w.Name, field, class.Name)
+				return fmt.Errorf("pack: workflow %q lists draft field %q, which %s does not declare",
+					w.Name, field, shapeName)
 			}
 			if prop.Register != nil && prop.Register.PII {
 				return fmt.Errorf("pack: workflow %q lists draft field %q, which is personal data: "+
 					"the list of drafts shows only what is not", w.Name, field)
+			}
+			switch prop.Type {
+			case "string", "number", "integer", "boolean":
+			default:
+				return fmt.Errorf("pack: workflow %q lists draft field %q, which is not a string, number or boolean: "+
+					"the list of drafts shows single values", w.Name, field)
 			}
 			if seenField[field] {
 				return fmt.Errorf("pack: workflow %q lists draft field %q twice", w.Name, field)

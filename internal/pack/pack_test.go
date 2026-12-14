@@ -68,3 +68,42 @@ func TestDraftListFieldsAreDeclaredAndNotPersonal(t *testing.T) {
 		t.Errorf("the fields loaded as %v", got)
 	}
 }
+
+// A workflow with an input schema drafts that shape: its fields are the
+// input's, personal data by the input's own annotations, and only single
+// values.
+func TestDraftListFieldsFollowTheWorkflowsInput(t *testing.T) {
+	doc, err := os.ReadFile("../../packs/car-register/pack.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const anchor = `"message": "Transfer {{object.natural_key}} to {{payload.buyer_reference}}",`
+	const sub = `"buyer_sub": { "type": "string", "title": "Buyer's identity subject" },`
+	if !strings.Contains(string(doc), anchor) || !strings.Contains(string(doc), sub) {
+		t.Fatal("the fixture no longer declares ownership_transfer as the test expects")
+	}
+	with := func(fields string, edits ...string) []byte {
+		out := strings.Replace(string(doc), anchor, anchor+` "draft_list_fields": `+fields+`,`, 1)
+		for i := 0; i+1 < len(edits); i += 2 {
+			out = strings.Replace(out, edits[i], edits[i+1], 1)
+		}
+		return []byte(out)
+	}
+	for _, c := range []struct {
+		fields string
+		edits  []string
+		want   string
+	}{
+		{`["plate"]`, nil, `lists draft field "plate", which its input does not declare`},
+		{`["buyer_sub"]`, []string{sub, `"buyer_sub": { "type": "string", "x-register": { "pii": true } },`}, `lists draft field "buyer_sub", which is personal data`},
+		{`["buyer_sub"]`, []string{sub, `"buyer_sub": { "type": "object" },`}, `lists draft field "buyer_sub", which is not a string, number or boolean`},
+	} {
+		_, err := pack.Load(with(c.fields, c.edits...))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", c.fields, err, c.want)
+		}
+	}
+	if _, err := pack.Load(with(`["buyer_reference", "price"]`)); err != nil {
+		t.Errorf("the input's own fields refused: %v", err)
+	}
+}

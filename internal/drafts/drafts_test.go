@@ -79,6 +79,13 @@ func TestTheListSummarisesOnlyTheNamedFields(t *testing.T) {
 	if _, err := s.Create("gov", "firm", "sub-ana", "flag_stolen", "Stolen", "1.0.0", map[string]any{"vin": "WVWZZZ1KZAW000002"}); err != nil {
 		t.Fatal(err)
 	}
+	// A draft is not checked until it is submitted: what it holds under a
+	// named property may be a whole object, or very long. Neither is shown.
+	if _, err := s.Create("gov", "firm", "sub-ana", "register_vehicle", "Odd", "1.0.0", map[string]any{
+		"vin": map[string]any{"owner_name": "Ana North"}, "plate": strings.Repeat("A", MaxSummaryValue+1),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	fields := func(workflow string) []string {
 		if workflow == "register_vehicle" {
 			return []string{"vin", "plate"}
@@ -86,7 +93,7 @@ func TestTheListSummarisesOnlyTheNamedFields(t *testing.T) {
 		return nil
 	}
 	list, err := s.List("gov", "firm", fields)
-	if err != nil || len(list) != 3 {
+	if err != nil || len(list) != 4 {
 		t.Fatalf("list: %+v %v", list, err)
 	}
 	for _, d := range list {
