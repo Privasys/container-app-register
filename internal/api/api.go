@@ -213,11 +213,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/invites", s.wrap(s.listInvites))
 	mux.HandleFunc("POST /api/v1/invites", s.wrap(s.createInvite))
 	mux.HandleFunc("DELETE /api/v1/invites/{id}", s.wrap(s.revokeInvite))
+	mux.HandleFunc("POST /api/v1/invites/{id}/remind", s.wrap(s.remindInvite))
 	mux.HandleFunc("GET /api/v1/members", s.wrap(s.listMembers))
 	mux.HandleFunc("POST /api/v1/organisations", s.wrap(s.recordOrganisation))
 	mux.HandleFunc("GET /api/v1/organisations/{key}/members", s.wrap(s.organisationMembers))
 	mux.HandleFunc("GET /api/v1/organisations/{key}/history", s.wrap(s.organisationHistory))
 	mux.HandleFunc("POST /api/v1/organisations/{key}/admins", s.wrap(s.setOrganisationAdmin))
+	mux.HandleFunc("POST /api/v1/organisations/{key}/levels", s.wrap(s.setOrganisationLevel))
 	mux.HandleFunc("DELETE /api/v1/organisations/{key}/members/{sub}", s.wrap(s.removeFromOrganisation))
 	mux.HandleFunc("DELETE /api/v1/organisations/{key}/roles/{role}", s.wrap(s.withdrawOrganisationRole))
 	mux.HandleFunc("POST /api/v1/members", s.wrap(s.grantMember))
@@ -261,6 +263,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/tasks/{id}/decide", s.wrap(s.decide))
 	mux.HandleFunc("POST /api/v1/tasks/{id}/withdraw", s.wrap(s.withdraw))
 	mux.HandleFunc("POST /api/v1/tasks/{id}/return", s.wrap(s.returnTask))
+	mux.HandleFunc("PUT /api/v1/tasks/{id}/presence", s.wrap(s.taskHeartbeat))
+	mux.HandleFunc("DELETE /api/v1/tasks/{id}/presence", s.wrap(s.leaveTask))
 
 	mux.HandleFunc("GET /api/v1/log", s.wrap(s.log_))
 	mux.HandleFunc("GET /api/v1/log/{txid}", s.wrap(s.transaction))
@@ -500,13 +504,8 @@ func (s *Server) identify(r *http.Request, reg *register.Register, verifier auth
 	if tenant == "" {
 		tenant = reg.Options().Tenant
 	}
-	granted, display, err := reg.GrantedRoles(tenant, id.Sub)
-	if err != nil {
+	if err := reg.FillIdentity(tenant, id); err != nil {
 		return nil, "", fmt.Errorf("membership lookup: %w", err)
-	}
-	id.Granted = granted
-	if id.Display == "" {
-		id.Display = display
 	}
 	return id, tenant, nil
 }
@@ -572,6 +571,10 @@ func classify(err error) (int, string) {
 		return http.StatusPreconditionFailed, "wallet_not_bound"
 	case errors.Is(err, register.ErrOneOrganisation):
 		return http.StatusConflict, ""
+	case errors.Is(err, register.ErrRemindedRecently):
+		return http.StatusTooManyRequests, ""
+	case errors.As(err, new(*register.ReminderNotSent)):
+		return http.StatusBadGateway, ""
 	case strings.Contains(text, "may not"), strings.Contains(text, "separation of duties"),
 		strings.Contains(text, "is not a proposing role"), strings.Contains(text, "only the proposer"),
 		strings.Contains(text, "only ") && strings.Contains(text, "can answer"):

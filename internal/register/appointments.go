@@ -214,7 +214,7 @@ func (r *Register) appointmentFor(p *auth.Principal, role, className string) (a 
 
 // inviteToAppointment issues an invitation that binds its person to one
 // appointment record.
-func (r *Register) inviteToAppointment(tx *store.Tx, p *auth.Principal, req InviteRequest) (*Invite, string, error) {
+func (r *Register) inviteToAppointment(tx *store.Tx, p *auth.Principal, req InviteRequest, renew *inviteRenewal) (*Invite, string, error) {
 	if req.Organisation != "" {
 		return nil, "", fmt.Errorf("an invitation to an appointment brings no organisation")
 	}
@@ -244,7 +244,7 @@ func (r *Register) inviteToAppointment(tx *store.Tx, p *auth.Principal, req Invi
 		return nil, "", err
 	}
 	return r.createInvite(tx, principalAuthor(p), p.Tenant, req.Role, req.Label, req.ValidFor, req.To, nil,
-		&inviteAppointment{class: a.Class, key: req.Appointment})
+		&inviteAppointment{class: a.Class, key: req.Appointment}, renew)
 }
 
 // appointmentOpen refuses an appointment that has ended, that gives

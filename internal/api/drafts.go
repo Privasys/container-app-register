@@ -6,6 +6,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/Privasys/container-app-register/internal/auth"
@@ -39,7 +40,36 @@ func mayDraft(req *request, workflow string) error {
 		return fmt.Errorf("no workflow named %q", workflow)
 	}
 	if !req.p.CanOn(auth.PermPropose, workflow) {
-		return fmt.Errorf("%s may not propose %s", req.p.Acting, workflow)
+		return fmt.Errorf("%s may not propose %s", req.p.Refusal(), workflow)
+	}
+	return nil
+}
+
+// sectionsOf refuses a section save naming a section the workflow's
+// payload does not declare (its input when it has one, otherwise its
+// class), or an evidence key it does not ask for. Sections are kept for
+// good once saved, so a name that is not one would only grow the draft.
+func sectionsOf(req *request, workflow string, sections, evidence map[string]int) error {
+	wf := req.reg.Pack().Workflow(workflow)
+	shape := wf.CompiledInput()
+	if shape == nil {
+		if class := req.reg.Pack().Class(wf.Class); class != nil {
+			shape = class.Compiled()
+		}
+	}
+	for name := range sections {
+		if shape == nil || shape.Properties[name] == nil {
+			return fmt.Errorf("section %q is not a property of %s", name, workflow)
+		}
+	}
+	for key := range evidence {
+		declared := false
+		for _, e := range wf.Evidence {
+			declared = declared || e.Key == key
+		}
+		if !declared {
+			return fmt.Errorf("evidence %q is not asked for by %s", key, workflow)
+		}
 	}
 	return nil
 }
@@ -55,12 +85,20 @@ func draftError(err error) error {
 }
 
 // shownDraft is a draft as served, with the recorded names of who started it
-// and who last saved it. Drafts are shared by the colleagues of one
-// organisation, who are the only ones served them, and "last saved by a
-// colleague" says too little when several work on one firm's filings.
+// and who last saved it and each of its sections. Drafts are shared by the
+// colleagues of one organisation, who are the only ones served them, and
+// "last saved by a colleague" says too little when several work on one
+// firm's filings.
 type shownDraft struct {
 	*drafts.Draft
-	CreatedByDisplay string `json:"created_by_display,omitempty"`
+	CreatedByDisplay string                  `json:"created_by_display,omitempty"`
+	UpdatedByDisplay string                  `json:"updated_by_display,omitempty"`
+	Sections         map[string]shownSection `json:"sections,omitempty"`
+}
+
+// shownSection is a section as served, with the name of who saved it last.
+type shownSection struct {
+	drafts.Section
 	UpdatedByDisplay string `json:"updated_by_display,omitempty"`
 }
 
@@ -84,6 +122,9 @@ func withNames(req *request, list ...*drafts.Draft) ([]shownDraft, error) {
 	subs := make([]string, 0, 2*len(list))
 	for _, d := range list {
 		subs = append(subs, d.CreatedBy, d.UpdatedBy)
+		for _, sec := range d.Sections {
+			subs = append(subs, sec.UpdatedBy)
+		}
 	}
 	names, err := req.reg.DisplayNames(subs...)
 	if err != nil {
@@ -92,6 +133,12 @@ func withNames(req *request, list ...*drafts.Draft) ([]shownDraft, error) {
 	out := make([]shownDraft, len(list))
 	for i, d := range list {
 		out[i] = shownDraft{Draft: d, CreatedByDisplay: names[d.CreatedBy], UpdatedByDisplay: names[d.UpdatedBy]}
+		if len(d.Sections) > 0 {
+			out[i].Sections = make(map[string]shownSection, len(d.Sections))
+			for name, sec := range d.Sections {
+				out[i].Sections[name] = shownSection{Section: sec, UpdatedByDisplay: names[sec.UpdatedBy]}
+			}
+		}
 	}
 	return out, nil
 }
@@ -205,7 +252,14 @@ func (s *Server) createDraft(req *request) (any, error) {
 		}
 	}
 	d, err := store.CreateFrom(req.p.Tenant, owner, req.p.Sub, in.Workflow, clipTitle(in.Title), req.reg.Pack().Version, in.Payload, evidence, in.ResubmissionOf)
-	return map[string]any{"draft": d}, err
+	if err != nil {
+		return nil, err
+	}
+	shown, err := withNames(req, d)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"draft": shown[0]}, nil
 }
 
 func clipTitle(t string) string {
@@ -239,15 +293,35 @@ func (s *Server) getDraft(req *request) (any, error) {
 	return map[string]any{"draft": shown[0], "scheme_current": d.Scheme == req.reg.Pack().Version}, nil
 }
 
+// saveDraft saves a draft in one of two ways. With revision alone, the
+// whole draft is replaced if it is still at that revision, as it always
+// was. With sections, a map from each top-level property saved to the
+// version it was read at, only those sections are written, the payload
+// holding their new values (a named section left out is removed), and a
+// colleague's save of other sections meanwhile is kept; the revision is
+// then not checked. Either way a save over a newer change is refused with
+// 409, naming who made it and when, with the draft as it now stands.
 func (s *Server) saveDraft(req *request) (any, error) {
 	var in struct {
-		Revision int               `json:"revision"`
-		Title    string            `json:"title"`
-		Payload  map[string]any    `json:"payload"`
-		Evidence map[string]string `json:"evidence"`
+		Revision         int               `json:"revision"`
+		Sections         map[string]int    `json:"sections"`
+		EvidenceSections map[string]int    `json:"evidence_sections"`
+		Title            *string           `json:"title"`
+		Payload          map[string]any    `json:"payload"`
+		Evidence         map[string]string `json:"evidence"`
 	}
 	if err := decode(req.r, &in); err != nil {
 		return nil, err
+	}
+	for _, versions := range []map[string]int{in.Sections, in.EvidenceSections} {
+		for name, v := range versions {
+			if v < 0 {
+				return nil, fmt.Errorf("section %q: a version cannot be negative", name)
+			}
+		}
+	}
+	if in.Sections == nil && in.EvidenceSections != nil {
+		return nil, errors.New("evidence_sections go with sections: name the payload sections saved, {} for none")
 	}
 	store, err := s.draftStore()
 	if err != nil {
@@ -267,14 +341,83 @@ func (s *Server) saveDraft(req *request) (any, error) {
 	if err := mayResumeDraft(req, current); err != nil {
 		return nil, err
 	}
-	if in.Payload == nil {
-		in.Payload = map[string]any{}
+	var d *drafts.Draft
+	if in.Sections != nil {
+		if err := sectionsOf(req, current.Workflow, in.Sections, in.EvidenceSections); err != nil {
+			return nil, err
+		}
+		var title *string
+		if in.Title != nil {
+			t := clipTitle(*in.Title)
+			title = &t
+		}
+		d, err = store.SaveSections(req.p.Tenant, owner, req.p.Sub, current.ID, in.Sections, title, in.Payload, in.EvidenceSections, in.Evidence)
+	} else {
+		if in.Payload == nil {
+			in.Payload = map[string]any{}
+		}
+		title := ""
+		if in.Title != nil {
+			title = *in.Title
+		}
+		d, err = store.Save(req.p.Tenant, owner, req.p.Sub, current.ID, in.Revision, clipTitle(title), in.Payload, in.Evidence)
 	}
-	d, err := store.Save(req.p.Tenant, owner, req.p.Sub, current.ID, in.Revision, clipTitle(in.Title), in.Payload, in.Evidence)
+	if errors.Is(err, drafts.ErrConflict) && d != nil {
+		return refuseStaleSave(req, d, err)
+	}
 	if err != nil {
 		return nil, draftError(err)
 	}
-	return map[string]any{"draft": d}, nil
+	shown, err := withNames(req, d)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"draft": shown[0]}, nil
+}
+
+// shownConflict is a section refused, with the name of who saved it.
+type shownConflict struct {
+	drafts.SectionConflict
+	UpdatedByDisplay string `json:"updated_by_display,omitempty"`
+}
+
+// refuseStaleSave answers 409 to a save over a newer change: who made it
+// and when (for each section refused, or for the draft as a whole when the
+// save was by revision), and the draft as it now stands, so the page can
+// set the two side by side. The writer is a colleague of the same owner,
+// already served the draft and its authors' names.
+func refuseStaleSave(req *request, current *drafts.Draft, err error) (any, error) {
+	shown, nerr := withNames(req, current)
+	if nerr != nil {
+		return nil, nerr
+	}
+	body := map[string]any{"draft": shown[0]}
+	var sections *drafts.ConflictError
+	if errors.As(err, &sections) {
+		subs := make([]string, len(sections.Sections))
+		for i, c := range sections.Sections {
+			subs[i] = c.UpdatedBy
+		}
+		names, nerr := req.reg.DisplayNames(subs...)
+		if nerr != nil {
+			return nil, nerr
+		}
+		conflicts := make([]shownConflict, len(sections.Sections))
+		refused := make([]string, len(sections.Sections))
+		for i, c := range sections.Sections {
+			conflicts[i] = shownConflict{SectionConflict: c, UpdatedByDisplay: names[c.UpdatedBy]}
+			refused[i] = c.Section
+		}
+		body["error"] = fmt.Sprintf("the draft was changed elsewhere since you opened it: %s saved again meanwhile", strings.Join(refused, ", "))
+		body["conflicts"] = conflicts
+	} else {
+		body["error"] = draftError(drafts.ErrConflict).Error()
+		body["updated_by"] = current.UpdatedBy
+		body["updated_by_display"] = shown[0].UpdatedByDisplay
+		body["updated_at"] = current.UpdatedAt
+	}
+	writeJSON(req.w, http.StatusConflict, body)
+	return written{}, nil
 }
 
 func (s *Server) deleteDraft(req *request) (any, error) {

@@ -75,7 +75,7 @@ func (r *Register) Propose(p *auth.Principal, workflowName string, req ProposeRe
 		return nil, fmt.Errorf("no workflow named %q", workflowName)
 	}
 	if !p.CanOn(auth.PermPropose, workflowName) {
-		return nil, fmt.Errorf("%s may not propose %s", p.Acting, workflowName)
+		return nil, fmt.Errorf("%s may not propose %s", p.Refusal(), workflowName)
 	}
 	if !containsString(wf.ProposeRoles, p.Acting) {
 		return nil, fmt.Errorf("%s is not a proposing role for %s", p.Acting, workflowName)
@@ -253,7 +253,8 @@ func (r *Register) Propose(p *auth.Principal, workflowName string, req ProposeRe
 }
 
 // Accept records the second party's answer on a two-party workflow.
-// Only the named counterparty can give it, whatever roles they hold.
+// Only the named counterparty can give it, whatever roles they hold, and
+// not when their access level denies accept.
 func (r *Register) Accept(p *auth.Principal, taskID string, accept bool, reason string) (*Outcome, error) {
 	var out *Outcome
 	err := r.st.Do(func(tx *store.Tx) error {
@@ -270,6 +271,9 @@ func (r *Register) Accept(p *auth.Principal, taskID string, accept bool, reason 
 		}
 		if task.Counterparty != p.Sub {
 			return fmt.Errorf("only %s can answer this proposal", task.Counterparty)
+		}
+		if p.WithholdsInPerson(auth.DenyAccept) {
+			return fmt.Errorf("%s may not answer a proposal as its counterparty", p.Refusal())
 		}
 		at := r.now()
 		state, answer := model.TaskAwaitingReview, "accepted"
@@ -358,7 +362,7 @@ func (r *Register) Decide(p *auth.Principal, taskID string, d Decision) (*Outcom
 			return fmt.Errorf("this register no longer declares workflow %q", task.Workflow)
 		}
 		if !p.CanOn(auth.PermApprove, wf.Name) || !containsString(wf.ApproveRoles, p.Acting) {
-			return fmt.Errorf("%s may not decide %s", p.Acting, wf.Name)
+			return fmt.Errorf("%s may not decide %s", p.Refusal(), wf.Name)
 		}
 		if wf.Independence && task.ProposerSub == p.Sub {
 			return fmt.Errorf("separation of duties: %s proposed this and may not also decide it", p.Sub)
@@ -409,7 +413,7 @@ func (r *Register) Return(p *auth.Principal, taskID, reason string) (*Outcome, e
 			return fmt.Errorf("this register no longer declares workflow %q", task.Workflow)
 		}
 		if !p.CanOn(auth.PermApprove, wf.Name) || !containsString(wf.ApproveRoles, p.Acting) {
-			return fmt.Errorf("%s may not decide %s", p.Acting, wf.Name)
+			return fmt.Errorf("%s may not decide %s", p.Refusal(), wf.Name)
 		}
 		if wf.Independence && task.ProposerSub == p.Sub {
 			return fmt.Errorf("separation of duties: %s proposed this and may not also decide it", p.Sub)
@@ -706,12 +710,20 @@ func (r *Register) closeLinkOps(tx *store.Tx, w *writeCtx, e pack.Effect, ctx *t
 		return nil, fmt.Errorf("no open %s to close", class.Name)
 	}
 	target := row.Str("object_id")
-	current, err := r.headVersion(tx, class, target)
-	if err != nil {
-		return nil, err
+	// On the version this write set already prepared of the link, when
+	// there is one: the store does not hold it yet.
+	var base map[string]any
+	if p := w.written[target]; p != nil {
+		base = p.payload
+	} else {
+		current, err := r.headVersion(tx, class, target)
+		if err != nil {
+			return nil, err
+		}
+		base = current.Payload
 	}
 	payload := map[string]any{}
-	for k, v := range current.Payload {
+	for k, v := range base {
 		payload[k] = v
 	}
 	for _, k := range sortedKeys(e.Set) {

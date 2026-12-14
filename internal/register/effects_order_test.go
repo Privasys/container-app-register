@@ -82,3 +82,34 @@ func TestASetStatusAfterACreateBuildsOnIt(t *testing.T) {
 		t.Fatalf("the head is version %d, %s, %v", head.Version.Version, head.Version.Status, head.Version.Payload)
 	}
 }
+
+// A workflow that updates a link record and then closes it keeps the
+// update: close_link writes its fields on the version the update wrote.
+func TestACloseLinkAfterAnUpdateKeepsTheUpdate(t *testing.T) {
+	pack := carPackWithAppointments(t, func(doc map[string]any) {
+		doc["workflows"] = append(doc["workflows"].([]any),
+			map[string]any{"name": "move_and_close", "title": "Move and close", "class": "driver_appointment", "action": "update",
+				"propose_roles": []any{"registrar"}, "approve_roles": []any{"registrar"}, "auto_approve": true,
+				"message": "Move and close {{object.natural_key}}",
+				"effects": []any{map[string]any{"type": "record"}, map[string]any{"type": "close_link", "class": "driver_appointment",
+					"match": map[string]any{"ref": "{{payload.ref}}"}, "set": map[string]any{"ceased_on": "2026-12-11"}, "status": "ceased"}}})
+	})
+	h := newHarnessWith(t, t.TempDir(), pack)
+	registrar := h.principal("registrar-1", "registrar")
+	id := record(t, h, "appoint_driver", map[string]any{"ref": "DA-3", "fleet_number": "F-1"})
+
+	h.tick()
+	if _, err := h.reg.Propose(registrar, "move_and_close", register.ProposeRequest{
+		ObjectID: id, Payload: map[string]any{"ref": "DA-3", "fleet_number": "F-2"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	head, err := h.reg.GetObject(registrar, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head.Version.Version != 3 || head.Version.Status != "ceased" ||
+		fmt.Sprint(head.Version.Payload["fleet_number"]) != "F-2" || fmt.Sprint(head.Version.Payload["ceased_on"]) != "2026-12-11" {
+		t.Fatalf("the head is version %d, %s, %v", head.Version.Version, head.Version.Status, head.Version.Payload)
+	}
+}

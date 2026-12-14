@@ -327,7 +327,7 @@ func (s *Server) me(req *request) (any, error) {
 	// screen can offer the action; the register checks it again on use.
 	imports := []string{}
 	for _, src := range pk.Sources {
-		if slices.Contains(src.ImportRoles, req.p.Acting) {
+		if slices.Contains(src.ImportRoles, req.p.Acting) && !req.p.Withholds(auth.DenyImport) {
 			imports = append(imports, src.Name)
 		}
 	}
@@ -347,6 +347,12 @@ func (s *Server) me(req *request) (any, error) {
 	}
 	out["appointments"] = appointments
 	out["role_titles"] = titles
+	// The access levels an organisation's administrators may give, so a
+	// screen can offer them; the caller's own is on the principal.
+	if levels := pk.Levels(); len(levels) > 0 {
+		out["levels"] = levels
+		out["default_level"] = pk.DefaultLevel()
+	}
 	// Whether the register's console is open to this person; the console
 	// shows itself only when it is.
 	out["console"] = pk.ConsoleServed() && pk.ConsoleOpenTo(req.p.Roles)
@@ -438,6 +444,10 @@ func (s *Server) createInvite(req *request) (any, error) {
 		// bound to, and AppointmentClass its class when several give the role.
 		AppointmentKey   string `json:"appointment_key"`
 		AppointmentClass string `json:"appointment_class"`
+		// Renews names the invitation this one replaces.
+		Renews string `json:"renews"`
+		// Level is the access level the person joins the organisation at.
+		Level string `json:"level"`
 	}
 	if err := decode(req.r, &in); err != nil {
 		return nil, err
@@ -447,6 +457,8 @@ func (s *Server) createInvite(req *request) (any, error) {
 		Organisation:     strings.TrimSpace(in.OrganisationKey),
 		Appointment:      strings.TrimSpace(in.AppointmentKey),
 		AppointmentClass: strings.TrimSpace(in.AppointmentClass),
+		Renews:           strings.TrimSpace(in.Renews),
+		Level:            strings.TrimSpace(in.Level),
 	}
 	if in.Email != "" {
 		ir.To = &register.InviteRecipient{
@@ -511,6 +523,23 @@ func (s *Server) InvitationEmail(reg *register.Register, inv *register.Invite, t
 		}
 	}
 	return out
+}
+
+// remindInvite reminds the person of an emailed invitation now, through
+// the sender the hourly reminder uses, and answers the invitation.
+func (s *Server) remindInvite(req *request) (any, error) {
+	mailer := s.Mailer.Load()
+	if mailer == nil {
+		return nil, errors.New("this register has no email sender configured; pass the link on instead")
+	}
+	ctx := context.WithoutCancel(req.r.Context())
+	inv, err := req.reg.RemindInvite(req.p, req.r.PathValue("id"), func(due register.InviteReminder) error {
+		return mailer.SendInvitation(ctx, s.InvitationEmail(req.reg, due.Invite, due.To, true))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"invite": inv}, nil
 }
 
 // revokeInvite withdraws an invitation. Why may be said in the query, as
@@ -819,6 +848,17 @@ func (s *Server) returnTask(req *request) (any, error) {
 		return nil, err
 	}
 	return req.reg.Return(req.p, req.r.PathValue("id"), body.Reason)
+}
+
+// taskHeartbeat says the caller has a proposal open; the page sends one
+// every minute while it is.
+func (s *Server) taskHeartbeat(req *request) (any, error) {
+	return req.reg.Heartbeat(req.p, req.r.PathValue("id"))
+}
+
+// leaveTask says the caller has closed a proposal.
+func (s *Server) leaveTask(req *request) (any, error) {
+	return req.reg.LeaveTask(req.p, req.r.PathValue("id"))
 }
 
 func (s *Server) withdraw(req *request) (any, error) {

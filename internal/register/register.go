@@ -90,6 +90,13 @@ type Register struct {
 	// text is the in-memory index a search for part of a value reads.
 	text textIndex
 
+	// presence remembers who has which proposal open, in memory only.
+	presence presenceBoard
+
+	// reminding holds the invitations whose reminder by hand is being
+	// sent, so two at once do not both write to the person.
+	reminding sync.Map
+
 	// mu guards the in-memory view of the last checkpoint. Ledger
 	// serialisation is the store's job.
 	mu       sync.RWMutex
@@ -174,7 +181,10 @@ var pkColumns = map[string][]string{
 	"invite_organisations": {"id"},
 	"invite_narrowed":      {"id"},
 	"invite_revocations":   {"id"},
+	"invite_renewals":      {"id"},
 	"affiliations":         {"tenant", "sub", "organisation"},
+	"affiliation_levels":   {"tenant", "sub", "organisation"},
+	"invite_levels":        {"id"},
 	"organisation_roles":   {"tenant", "organisation", "role"},
 	"invite_appointments":  {"id"},
 	"appointment_holders":  {"tenant", "class", "natural_key"},

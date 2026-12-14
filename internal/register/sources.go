@@ -94,6 +94,9 @@ func (r *Register) source(p *auth.Principal, name string) (*pack.Source, error) 
 	if p == nil || !slices.Contains(src.ImportRoles, p.Acting) {
 		return nil, fmt.Errorf("%s may not bring records in from %s", actingOf(p), src.Name)
 	}
+	if p.Withholds(auth.DenyImport) {
+		return nil, fmt.Errorf("%s may not bring records in from %s", p.Refusal(), src.Name)
+	}
 	return src, nil
 }
 

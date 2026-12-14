@@ -347,6 +347,19 @@ var baseTables = []tableDDL{
 		)`,
 	},
 	{
+		// Which invitation renewed another: keyed by the invitation renewed,
+		// so each is renewed once.
+		name: "invite_renewals",
+		ddl: `CREATE TABLE ` + "`invite_renewals`" + ` (
+			id VARCHAR(32) PRIMARY KEY,
+			renewed_by VARCHAR(32) NOT NULL,
+			txid CHAR(64) NOT NULL
+		)`,
+		indexes: []string{
+			"CREATE INDEX `invite_renewals_renewed_by` ON `invite_renewals` (renewed_by)",
+		},
+	},
+	{
 		// The appointment record an invitation binds its person to.
 		name: "invite_appointments",
 		ddl: `CREATE TABLE ` + "`invite_appointments`" + ` (
@@ -447,6 +460,28 @@ var baseTables = []tableDDL{
 		indexes: []string{
 			"CREATE INDEX `affiliations_organisation` ON `affiliations` (tenant, organisation)",
 		},
+	},
+	{
+		// The access level a person holds in their organisation, when one
+		// narrows what its roles give them. No row, no level.
+		name: "affiliation_levels",
+		ddl: `CREATE TABLE ` + "`affiliation_levels`" + ` (
+			tenant VARCHAR(64) NOT NULL,
+			sub VARCHAR(256) NOT NULL,
+			organisation VARCHAR(191) NOT NULL,
+			level VARCHAR(64) NOT NULL,
+			since BIGINT NOT NULL,
+			txid CHAR(64) NOT NULL,
+			PRIMARY KEY (tenant, sub, organisation)
+		)`,
+	},
+	{
+		// The access level an invitation into an organisation gives.
+		name: "invite_levels",
+		ddl: `CREATE TABLE ` + "`invite_levels`" + ` (
+			id VARCHAR(32) PRIMARY KEY,
+			level VARCHAR(64) NOT NULL
+		)`,
 	},
 	{
 		// Who an emailed invitation is for, sealed under a key of the

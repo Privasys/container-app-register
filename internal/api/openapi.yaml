@@ -32,6 +32,7 @@ security:
 tags:
   - name: Records
   - name: Workflows
+  - name: Drafts
   - name: History
   - name: Proofs
   - name: Checkpoints
@@ -256,7 +257,7 @@ paths:
       summary: The invitations the caller's party issued (under the role it acts in, or, for an organisation's administrator, by the organisation's own people into it); every invitation, read only, with the invitations permission
       responses:
         "200":
-          description: OK. Each carries issued_under, its organisation, and while open the organisation_roles joining gives; a used one carries used_by_display; to the issuing party and a cleared overseer, created_by_display names who issued it. An emailed invitation carries emailed true; while it is open it also carries to {name, email, organisation}, opened from the sealed recipient, shown to the issuing party and to an overseer cleared for personal data. Once it is used, withdrawn or expired the recipient is destroyed and to is absent.
+          description: OK. Each carries issued_under, its organisation, and while open the organisation_roles joining gives; a used one carries used_by_display; to the issuing party and a cleared overseer, created_by_display names who issued it. An emailed invitation carries emailed true; while it is open it also carries to {name, email, organisation}, opened from the sealed recipient, shown to the issuing party and to an overseer cleared for personal data. Once it is used, withdrawn or expired the recipient is destroyed and to is absent. An emailed invitation the person was reminded of carries reminded_at (unix seconds), the last reminder, by the hourly pass or by hand, shown to whoever lists it. A renewal carries renews, and the invitation it renewed renewed_by.
     post:
       tags: [Membership]
       summary: Issue a single-use invitation; the link is returned once
@@ -285,6 +286,9 @@ paths:
                 appointment_class:
                   type: string
                   description: The appointment class, when several give the role.
+                renews:
+                  type: string
+                  description: The id of an invitation this one replaces. The caller's party must have issued it, nobody may have used it, nothing may have renewed it yet, and this one must be for the same organisation, role and appointment, and the same person: an emailed invitation is renewed by email to the same address while the register still holds it (not once expired or withdrawn), a link by a link. If it is still open it is withdrawn in the same transaction. The new invitation carries renews and the old one renewed_by; the transaction relates to both.
       responses:
         "200":
           description: Issued. An emailed invitation reports email as sent, or as failed with email_error and the link to pass on; the link is not served once the email has gone.
@@ -307,6 +311,22 @@ paths:
                 reason: { type: string, maxLength: 255 }
       responses:
         "200": { description: Withdrawn }
+
+  /api/v1/invites/{id}/remind:
+    post:
+      tags: [Membership]
+      summary: Remind the person of an emailed invitation now
+      description: Open to the party that issued the invitation, while it is open and holds who it is for; not to oversight. Sends the reminder the hourly pass sends, records an invite.remind transaction naming the caller, and sets reminded_at. At most once a day, counting the hourly reminder; once reminded by hand, the hourly pass does not send its own.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: 'Reminded. Answers {"invite"} as the list shows it, reminded_at included.' }
+        "400": { description: No email sender is configured, or the invitation was issued as a link }
+        "403": { description: Another party issued the invitation }
+        "404": { description: No such invitation }
+        "409": { description: The invitation is used, withdrawn or expired }
+        "429": { description: The person was reminded less than a day ago }
+        "502": { description: The sender refused the reminder; nothing is recorded and reminded_at does not move }
 
   /api/v1/invites/{id}/check:
     post:
@@ -457,6 +477,119 @@ paths:
         "200": { description: Proposed, and decided under policy when the workflow permits it }
         "403": { description: The acting role may not propose this }
 
+  /api/v1/drafts:
+    get:
+      tags: [Drafts]
+      summary: The caller's drafts, without their payloads, newest first
+      description: A draft belongs to the caller's organisation when they belong to one, so colleagues share it, and otherwise to the caller.
+      responses:
+        "200": { description: "{drafts: [Draft]}" }
+    post:
+      tags: [Drafts]
+      summary: Start a draft for a workflow the acting role may propose
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workflow]
+              properties:
+                workflow: { type: string }
+                title: { type: string, description: Cut to 160 characters. }
+                payload: { type: object }
+      responses:
+        "200": { description: "{draft: Draft}, at revision 1, each section at version 1" }
+
+  /api/v1/drafts/{id}:
+    get:
+      tags: [Drafts]
+      summary: One draft, with its revision and the version of each section
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "{draft: Draft, scheme_current}" }
+        "404": { description: No such draft for the caller's organisation }
+    put:
+      tags: [Drafts]
+      summary: Save a draft, refused over a change made since it was read
+      description: >-
+        Two ways, and no lock. With revision alone, the whole draft is
+        replaced if it is still at that revision. With sections, a map from
+        each top-level property of the payload being saved to the version
+        it was read at, only those sections are written: the payload holds
+        their new values, a section named and left out of the payload is
+        removed, and the other sections are kept as they stand, so
+        colleagues saving different sections both succeed. The revision is
+        then not checked, and the title is replaced only when one is sent.
+        A section saved by someone else since it was read is refused, unless
+        the save leaves it with the value it has now; nothing is written.
+        Evidence keys are sections too: with sections, only the keys named
+        in evidence_sections are written, so a document a colleague attached
+        stays. Sections are properties of the payload (the workflow's input
+        when it has one, otherwise its class) and evidence keys the workflow
+        asks for; any other is refused with 400.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision: { type: integer, description: The draft's revision as read. Checked when sections is absent. }
+                sections:
+                  type: object
+                  additionalProperties: { type: integer, minimum: 0 }
+                  description: Each section saved, with the version it was read at; 0 for one the draft did not have.
+                evidence_sections:
+                  type: object
+                  additionalProperties: { type: integer, minimum: 0 }
+                  description: With sections, each evidence key saved, with the version it was read at.
+                title: { type: string, description: Cut to 160 characters. }
+                payload: { type: object, description: The whole payload by revision; only the sections named with sections. }
+                evidence:
+                  type: object
+                  additionalProperties: { type: string, description: SHA-256 digest, lower-case hex }
+      responses:
+        "200": { description: "{draft: Draft}, at its next revision; each section changed at its next version" }
+        "409":
+          description: >-
+            Changed meanwhile. {error, draft, conflicts} for a save by
+            sections, conflicts listing each section refused as {section,
+            evidence, version, updated_by, updated_by_display, updated_at},
+            evidence true for an evidence key; {error,
+            draft, updated_by, updated_by_display, updated_at} for a save by
+            revision. draft is the draft as it now stands, to compare with.
+    delete:
+      tags: [Drafts]
+      summary: Delete a draft
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Deleted }
+
+  /api/v1/drafts/{id}/submit:
+    post:
+      tags: [Drafts]
+      summary: Propose what the draft holds, and delete it once the proposal is recorded
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision: { type: integer, description: The draft's revision as read }
+                evidence: { type: object, additionalProperties: { type: string } }
+                message: { type: string }
+      responses:
+        "200": { description: As a proposal }
+        "409": { description: The draft is at a newer revision }
+
   /api/v1/tasks:
     get:
       tags: [Workflows]
@@ -526,12 +659,56 @@ paths:
     get:
       tags: [Workflows]
       summary: One proposal, with any conditions currently blocking it
+      description: >-
+        For someone who may decide the proposal while it awaits a decision,
+        presence lists the other
+        approvers who have it open (see the presence path); everyone else
+        sees none. The list entries carry it under the same rule.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: resumable, in: query, description: Require this filing to be currently resumable by the caller, schema: { type: boolean } }
       responses:
         "200": { description: OK }
         "404": { description: The proposal is unavailable to the caller }
+
+  /api/v1/tasks/{id}/presence:
+    put:
+      tags: [Workflows]
+      summary: Say you have a proposal open (a heartbeat)
+      description: >-
+        The page sends one every minute while the proposal is open. The
+        caller is then shown, in presence on the proposal and on the list, to
+        the workflow's other approvers until two minutes after the last
+        heartbeat. Only someone who may decide the proposal may send one,
+        while it awaits a decision: an approver of the workflow, and not its
+        proposer where the workflow asks for independence. One person is
+        shown on at most 50 proposals at once. It is kept
+        in memory and never in the ledger, a restart forgets it, and it
+        reserves nothing: anyone who may decide the proposal still can.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Who else has it open
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskPresence" }
+        "403": { description: Not an approver of the workflow, or its proposer under independence }
+        "409": { description: The proposal is not awaiting a decision }
+        "404": { description: No such proposal }
+    delete:
+      tags: [Workflows]
+      summary: Say you have closed a proposal
+      description: The caller stops being shown at once, rather than two minutes after their last heartbeat.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Who else has it open (empty for anyone but an approver)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskPresence" }
+        "404": { description: No such proposal }
 
   /api/v1/tasks/{id}/accept:
     post:
@@ -910,6 +1087,21 @@ components:
         type: { type: string, enum: [corrects, supersedes, approves, relates] }
         target: { type: string }
 
+    Presence:
+      type: object
+      properties:
+        sub: { type: string }
+        display: { type: string }
+        since: { type: integer, description: When they opened it, Unix seconds }
+
+    TaskPresence:
+      type: object
+      properties:
+        presence:
+          type: array
+          items: { $ref: "#/components/schemas/Presence" }
+          description: The other approvers with the proposal open, earliest first; never the caller.
+
     Proposal:
       type: object
       properties:
@@ -922,6 +1114,43 @@ components:
         message: { type: string }
         body: { type: string }
         refs: { type: array, items: { $ref: "#/components/schemas/Ref" } }
+
+    Draft:
+      type: object
+      properties:
+        id: { type: string }
+        owner: { type: string }
+        workflow: { type: string }
+        title: { type: string }
+        payload: { type: object }
+        evidence: { type: object, additionalProperties: { type: string } }
+        scheme: { type: string, description: The pack version it was written against }
+        created_by: { type: string }
+        created_by_display: { type: string }
+        created_at: { type: integer }
+        updated_by: { type: string }
+        updated_by_display: { type: string }
+        updated_at: { type: integer }
+        revision: { type: integer, description: Moves on every save }
+        sections:
+          type: object
+          description: For each top-level property of the payload, including one since removed. A draft started before sections were kept has none, and each of its sections is at version 0.
+          additionalProperties:
+            type: object
+            properties:
+              version: { type: integer, description: Moves when a save changes the section }
+              updated_by: { type: string }
+              updated_by_display: { type: string }
+              updated_at: { type: integer }
+        evidence_sections:
+          type: object
+          description: The same for each evidence key.
+          additionalProperties:
+            type: object
+            properties:
+              version: { type: integer }
+              updated_by: { type: string }
+              updated_at: { type: integer }
 
     Configuration:
       type: object

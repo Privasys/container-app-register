@@ -57,7 +57,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 
 # The register talks outward only to the identity provider's published
 # key set, over HTTPS, so it needs a trust store and nothing else.
-FROM alpine:3.21 AS engine
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS engine
 RUN apk add --no-cache ca-certificates tzdata
 
 COPY --from=builder /out/register /usr/local/bin/register

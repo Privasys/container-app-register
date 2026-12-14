@@ -62,6 +62,7 @@ const (
 	KindOrganisationRecord = "organisation.record"
 	KindNotificationSent   = "notification.sent"
 	KindAffiliationAdmin   = "affiliation.admin"
+	KindAffiliationLevel   = "affiliation.level"
 	KindPackSeed           = "pack.seed"
 	KindWalletBind         = "wallet.bind"
 
@@ -322,6 +323,18 @@ type Task struct {
 	// Supersedes names the returned proposals this one was filed again
 	// in answer to.
 	Supersedes []string `json:"supersedes,omitempty"`
+	// Presence names the other people who may decide the proposal and
+	// have it open now. It is shown only to those people, is kept in
+	// memory and never in the ledger, and reserves nothing.
+	Presence []Presence `json:"presence,omitempty"`
+}
+
+// Presence is one person who has a proposal open.
+type Presence struct {
+	Sub     string `json:"sub"`
+	Display string `json:"display"`
+	// Since is when they opened it, in Unix seconds.
+	Since int64 `json:"since"`
 }
 
 // Task states.
