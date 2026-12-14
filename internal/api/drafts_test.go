@@ -6,6 +6,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/Privasys/container-app-register/internal/auth"
@@ -165,10 +166,28 @@ func TestColleaguesWritingOneDraftAreToldOnlyWhenTheirSectionsCross(t *testing.T
 		t.Fatalf("a colleague reads the draft as %d %v", status, out)
 	}
 
+	opened := out["draft"].(map[string]any)["revision"].(float64)
+
+	// A section that is not a property, or evidence the workflow does not
+	// ask for, is refused.
+	for _, body := range []string{
+		`{"sections":{"colour":0},"payload":{"colour":"red"}}`,
+		`{"sections":{},"evidence_sections":{"proof":0},"evidence":{"proof":"` + strings.Repeat("a", 64) + `"}}`,
+	} {
+		if status, out := call(t, ts, http.MethodPut, "/api/v1/drafts/"+id, "sub-ana", body); status != http.StatusBadRequest {
+			t.Errorf("%s answered %d %v", body, status, out)
+		}
+	}
+
 	// Different sections: both saves succeed, and merge.
 	if status, out := call(t, ts, http.MethodPut, "/api/v1/drafts/"+id, "sub-ana",
 		`{"sections":{"name":1},"payload":{"name":"Dupont Holdings"}}`); status != http.StatusOK {
 		t.Fatalf("ana's save: %d %v", status, out)
+	}
+	// A whole save of the draft as it was opened is now stale.
+	if status, out := call(t, ts, http.MethodPut, "/api/v1/drafts/"+id, "sub-rhys",
+		fmt.Sprintf(`{"revision":%d,"payload":{"kind":"company","name":"Dupont"}}`, int(opened))); status != http.StatusConflict {
+		t.Fatalf("a whole save over a section save answered %d %v", status, out)
 	}
 	status, out = call(t, ts, http.MethodPut, "/api/v1/drafts/"+id, "sub-rhys",
 		`{"sections":{"country":0},"payload":{"country":"FR"}}`)

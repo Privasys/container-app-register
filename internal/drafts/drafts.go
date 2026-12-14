@@ -45,7 +45,9 @@ var ErrConflict = errors.New("the draft was changed elsewhere since you opened i
 // SectionConflict names a section saved by someone else since the writer
 // read it: who saved it, when, and the version it is at now.
 type SectionConflict struct {
-	Section   string `json:"section"`
+	Section string `json:"section"`
+	// Evidence says the section is an evidence key, not a payload property.
+	Evidence  bool   `json:"evidence,omitempty"`
 	Version   int    `json:"version"`
 	UpdatedBy string `json:"updated_by"`
 	UpdatedAt int64  `json:"updated_at"`
@@ -93,6 +95,9 @@ type Draft struct {
 	// version it is at and who saved it last. A draft written before
 	// sections were kept has none: each of its sections is at version 0.
 	Sections map[string]Section `json:"sections,omitempty"`
+	// EvidenceSections does the same for each evidence key, so a document
+	// a colleague attached is not lost to a save of another section.
+	EvidenceSections map[string]Section `json:"evidence_sections,omitempty"`
 }
 
 // Section is where one top-level property of a draft's payload stands. A
@@ -128,6 +133,28 @@ func (d *Draft) put(name string, value any, present bool, author string, at int6
 		d.Sections = map[string]Section{}
 	}
 	d.Sections[name] = Section{Version: d.sectionVersion(name) + 1, UpdatedBy: author, UpdatedAt: at}
+}
+
+// putEvidence does for one evidence key what put does for a section: it
+// sets or removes the document, moving the key to a new version if that
+// changed anything.
+func (d *Draft) putEvidence(key, digest string, present bool, author string, at int64) {
+	old, had := d.Evidence[key]
+	if had == present && old == digest {
+		return
+	}
+	if d.Evidence == nil {
+		d.Evidence = map[string]string{}
+	}
+	if present {
+		d.Evidence[key] = digest
+	} else {
+		delete(d.Evidence, key)
+	}
+	if d.EvidenceSections == nil {
+		d.EvidenceSections = map[string]Section{}
+	}
+	d.EvidenceSections[key] = Section{Version: d.EvidenceSections[key].Version + 1, UpdatedBy: author, UpdatedAt: at}
 }
 
 // Store keeps drafts in a directory, one file per draft, under a directory
@@ -264,7 +291,14 @@ func (s *Store) Save(tenant, owner, author, id string, revision int, title strin
 	}
 	d.Title = title
 	if evidence != nil {
-		d.Evidence = evidence
+		for key := range d.Evidence {
+			if _, kept := evidence[key]; !kept {
+				d.putEvidence(key, "", false, author, at)
+			}
+		}
+		for key, digest := range evidence {
+			d.putEvidence(key, digest, true, author, at)
+		}
 	}
 	d.UpdatedBy, d.UpdatedAt, d.Revision = author, at, d.Revision+1
 	return d, s.write(path, d)
@@ -276,11 +310,19 @@ func (s *Store) Save(tenant, owner, author, id string, revision int, title strin
 // absent from payload is removed. A section saved by someone else since
 // it was read is refused with a ConflictError, and nothing is written;
 // a section whose value the save leaves as it is now is not a conflict.
-// The title is replaced only when one is given.
-func (s *Store) SaveSections(tenant, owner, author, id string, bases map[string]int, title *string, payload map[string]any, evidence map[string]string) (*Draft, error) {
+// Evidence keys are sections too: only those named in evidenceBases are
+// written, each at the version it was read at, a named key absent from
+// evidence removing its document. The title is replaced only when one is
+// given; it is a label, and the last save of it stands.
+func (s *Store) SaveSections(tenant, owner, author, id string, bases map[string]int, title *string, payload map[string]any, evidenceBases map[string]int, evidence map[string]string) (*Draft, error) {
 	for name := range payload {
 		if _, ok := bases[name]; !ok {
 			return nil, fmt.Errorf("the payload holds %q, which is not among the sections saved", name)
+		}
+	}
+	for key := range evidence {
+		if _, ok := evidenceBases[key]; !ok {
+			return nil, fmt.Errorf("the evidence holds %q, which is not among the evidence sections saved", key)
 		}
 	}
 	path, err := s.path(tenant, owner, id)
@@ -311,6 +353,23 @@ func (s *Store) SaveSections(tenant, owner, author, id string, bases map[string]
 		sec := d.Sections[name]
 		conflicts = append(conflicts, SectionConflict{Section: name, Version: sec.Version, UpdatedBy: sec.UpdatedBy, UpdatedAt: sec.UpdatedAt})
 	}
+	keys := make([]string, 0, len(evidenceBases))
+	for key := range evidenceBases {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		sec := d.EvidenceSections[key]
+		if sec.Version == evidenceBases[key] {
+			continue
+		}
+		old, had := d.Evidence[key]
+		digest, present := evidence[key]
+		if had == present && old == digest {
+			continue
+		}
+		conflicts = append(conflicts, SectionConflict{Section: key, Evidence: true, Version: sec.Version, UpdatedBy: sec.UpdatedBy, UpdatedAt: sec.UpdatedAt})
+	}
 	if len(conflicts) > 0 {
 		return d, &ConflictError{Sections: conflicts}
 	}
@@ -319,11 +378,12 @@ func (s *Store) SaveSections(tenant, owner, author, id string, bases map[string]
 		value, present := payload[name]
 		d.put(name, value, present, author, at)
 	}
+	for _, key := range keys {
+		digest, present := evidence[key]
+		d.putEvidence(key, digest, present, author, at)
+	}
 	if title != nil {
 		d.Title = *title
-	}
-	if evidence != nil {
-		d.Evidence = evidence
 	}
 	d.UpdatedBy, d.UpdatedAt, d.Revision = author, at, d.Revision+1
 	return d, s.write(path, d)

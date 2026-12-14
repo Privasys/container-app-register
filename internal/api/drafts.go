@@ -44,6 +44,35 @@ func mayDraft(req *request, workflow string) error {
 	return nil
 }
 
+// sectionsOf refuses a section save naming a section the workflow's
+// payload does not declare (its input when it has one, otherwise its
+// class), or an evidence key it does not ask for. Sections are kept for
+// good once saved, so a name that is not one would only grow the draft.
+func sectionsOf(req *request, workflow string, sections, evidence map[string]int) error {
+	wf := req.reg.Pack().Workflow(workflow)
+	shape := wf.CompiledInput()
+	if shape == nil {
+		if class := req.reg.Pack().Class(wf.Class); class != nil {
+			shape = class.Compiled()
+		}
+	}
+	for name := range sections {
+		if shape == nil || shape.Properties[name] == nil {
+			return fmt.Errorf("section %q is not a property of %s", name, workflow)
+		}
+	}
+	for key := range evidence {
+		declared := false
+		for _, e := range wf.Evidence {
+			declared = declared || e.Key == key
+		}
+		if !declared {
+			return fmt.Errorf("evidence %q is not asked for by %s", key, workflow)
+		}
+	}
+	return nil
+}
+
 func draftError(err error) error {
 	switch {
 	case errors.Is(err, drafts.ErrNotFound):
@@ -190,19 +219,25 @@ func (s *Server) getDraft(req *request) (any, error) {
 // 409, naming who made it and when, with the draft as it now stands.
 func (s *Server) saveDraft(req *request) (any, error) {
 	var in struct {
-		Revision int               `json:"revision"`
-		Sections map[string]int    `json:"sections"`
-		Title    *string           `json:"title"`
-		Payload  map[string]any    `json:"payload"`
-		Evidence map[string]string `json:"evidence"`
+		Revision         int               `json:"revision"`
+		Sections         map[string]int    `json:"sections"`
+		EvidenceSections map[string]int    `json:"evidence_sections"`
+		Title            *string           `json:"title"`
+		Payload          map[string]any    `json:"payload"`
+		Evidence         map[string]string `json:"evidence"`
 	}
 	if err := decode(req.r, &in); err != nil {
 		return nil, err
 	}
-	for name, v := range in.Sections {
-		if v < 0 {
-			return nil, fmt.Errorf("section %q: a version cannot be negative", name)
+	for _, versions := range []map[string]int{in.Sections, in.EvidenceSections} {
+		for name, v := range versions {
+			if v < 0 {
+				return nil, fmt.Errorf("section %q: a version cannot be negative", name)
+			}
 		}
+	}
+	if in.Sections == nil && in.EvidenceSections != nil {
+		return nil, errors.New("evidence_sections go with sections: name the payload sections saved, {} for none")
 	}
 	store, err := s.draftStore()
 	if err != nil {
@@ -221,12 +256,15 @@ func (s *Server) saveDraft(req *request) (any, error) {
 	}
 	var d *drafts.Draft
 	if in.Sections != nil {
+		if err := sectionsOf(req, current.Workflow, in.Sections, in.EvidenceSections); err != nil {
+			return nil, err
+		}
 		var title *string
 		if in.Title != nil {
 			t := clipTitle(*in.Title)
 			title = &t
 		}
-		d, err = store.SaveSections(req.p.Tenant, owner, req.p.Sub, current.ID, in.Sections, title, in.Payload, in.Evidence)
+		d, err = store.SaveSections(req.p.Tenant, owner, req.p.Sub, current.ID, in.Sections, title, in.Payload, in.EvidenceSections, in.Evidence)
 	} else {
 		if in.Payload == nil {
 			in.Payload = map[string]any{}
