@@ -74,7 +74,7 @@ func TestAReminderByHandNeedsASender(t *testing.T) {
 	if status, _ := classify(fmt.Errorf("invitation x was reminded less than a day ago: %w", register.ErrRemindedRecently)); status != http.StatusTooManyRequests {
 		t.Errorf("too soon answers %d", status)
 	}
-	if status, _ := classify(&register.ReminderNotSent{Err: errors.New("mail: graph answered 503")}); status != http.StatusBadGateway {
+	if status, _ := classify(&register.ReminderNotSent{Err: errors.New("mail: sender answered 503")}); status != http.StatusBadGateway {
 		t.Errorf("refused by the sender answers %d", status)
 	}
 }

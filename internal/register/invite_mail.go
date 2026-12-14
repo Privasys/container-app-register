@@ -180,6 +180,69 @@ func (r *Register) InviteReminders() ([]InviteReminder, error) {
 	return out, err
 }
 
+// claimReminder holds an invitation while one reminder of it is being
+// sent, by hand or by the hourly pass; false when one already is.
+func (r *Register) claimReminder(id string) bool {
+	_, busy := r.reminding.LoadOrStore(id, struct{}{})
+	return !busy
+}
+
+// RemindDue sends the hourly reminders. Each invitation InviteReminders
+// lists is claimed as a reminder by hand claims it, and checked again
+// just before it goes out: one reminded by hand meanwhile, answered or
+// withdrawn is skipped. send writes a reminder; what it refuses is
+// passed to warn and not recorded. It says how many went out.
+func (r *Register) RemindDue(send func(InviteReminder) error, warn func(id string, err error)) (int, error) {
+	due, err := r.InviteReminders()
+	if err != nil {
+		return 0, err
+	}
+	sent := 0
+	for _, d := range due {
+		id := d.Invite.ID
+		if !r.claimReminder(id) {
+			continue
+		}
+		func() {
+			defer r.reminding.Delete(id)
+			still := false
+			if err := r.st.Do(func(tx *store.Tx) error {
+				var err error
+				still, err = r.stillDue(tx, id)
+				return err
+			}); err != nil {
+				warn(id, err)
+				return
+			}
+			if !still {
+				return
+			}
+			if err := send(d); err != nil {
+				warn(id, err)
+				return
+			}
+			sent++
+			if err := r.MarkReminded(id); err != nil {
+				warn(id, err)
+			}
+		}()
+	}
+	return sent, nil
+}
+
+// stillDue says whether an invitation is still open and never reminded.
+func (r *Register) stillDue(tx *store.Tx, id string) (bool, error) {
+	row, err := tx.QueryOne("SELECT reminded_at FROM `invite_recipients` WHERE id = " + store.Lit(id))
+	if err != nil || row == nil || row.Int("reminded_at") != 0 {
+		return false, err
+	}
+	inviteRow, err := tx.QueryOne("SELECT * FROM `invites` WHERE id = " + store.Lit(id))
+	if err != nil || inviteRow == nil {
+		return false, err
+	}
+	return r.decodeInvite(inviteRow).Status == "open", nil
+}
+
 // MarkReminded records that a reminder went out, so it goes out once.
 func (r *Register) MarkReminded(id string) error {
 	return r.st.Do(func(tx *store.Tx) error {
@@ -259,9 +322,12 @@ func (e *ReminderNotSent) Unwrap() error { return e.Err }
 // reminder too. send writes the reminder; the register holds no sender of
 // its own. It is called outside the store's lock, and when it fails
 // nothing is recorded. Otherwise an invite.remind transaction names the
-// caller, and the invitation is answered as Invites would show it.
+// caller, even if the invitation was answered while the reminder went
+// out, and the invitation is answered as Invites would show it. The
+// hourly pass and this claim the invitation the same way, so the person
+// is written to once.
 func (r *Register) RemindInvite(p *auth.Principal, id string, send func(InviteReminder) error) (*Invite, error) {
-	if _, busy := r.reminding.LoadOrStore(id, struct{}{}); busy {
+	if !r.claimReminder(id) {
 		return nil, fmt.Errorf("invitation %s is being reminded already: %w", id, ErrRemindedRecently)
 	}
 	defer r.reminding.Delete(id)
@@ -284,11 +350,8 @@ func (r *Register) RemindInvite(p *auth.Principal, id string, send func(InviteRe
 	}
 	var shown *Invite
 	err = r.st.Do(func(tx *store.Tx) error {
-		// What was checked before the send is checked again: the
-		// invitation may have been accepted or withdrawn meanwhile.
-		if _, err := r.dueByHand(tx, p, id); err != nil {
-			return err
-		}
+		// The reminder went out, so it is recorded whatever happened to
+		// the invitation meanwhile: the day's limit counts from it.
 		at := r.now()
 		if _, err := r.commit(tx, model.Envelope{
 			Kind: model.KindInviteRemind, Tenant: p.Tenant, Author: principalAuthor(p), Timestamp: at,

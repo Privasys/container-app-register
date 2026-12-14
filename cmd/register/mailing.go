@@ -104,18 +104,12 @@ func (a *application) passInvitations(ctx context.Context, reg *register.Registe
 	if mailer == nil {
 		return
 	}
-	due, err := reg.InviteReminders()
+	_, err := reg.RemindDue(func(d register.InviteReminder) error {
+		return mailer.SendInvitation(ctx, a.server.InvitationEmail(reg, d.Invite, d.To, true))
+	}, func(id string, err error) {
+		a.log.Warn("invitations: reminder not sent or not recorded", "invite", id, "error", err)
+	})
 	if err != nil {
 		a.log.Warn("invitations: could not list reminders", "error", err)
-		return
-	}
-	for _, d := range due {
-		if err := mailer.SendInvitation(ctx, a.server.InvitationEmail(reg, d.Invite, d.To, true)); err != nil {
-			a.log.Warn("invitations: reminder not sent", "invite", d.Invite.ID, "error", err)
-			continue
-		}
-		if err := reg.MarkReminded(d.Invite.ID); err != nil {
-			a.log.Warn("invitations: reminder not recorded", "invite", d.Invite.ID, "error", err)
-		}
 	}
 }

@@ -181,6 +181,92 @@ func TestOnlyTheIssuingPartyRemindsAnOpenInvitation(t *testing.T) {
 
 // With the mailer down the reminder fails with its error, and nothing
 // moves: the party may try again at once.
+// A reminder by hand and the hourly pass never both write to the person:
+// whichever is sending holds the invitation, and the other skips it or is
+// refused; and the pass skips one reminded by hand since it listed it.
+func TestTheHourlyPassAndAReminderByHandWriteOnce(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	operator := h.principal("operator-1", "operator")
+	inv, _, err := h.reg.CreateEmailedInvite(operator, "registrar", 14*24*time.Hour,
+		register.InviteRecipient{Email: "ana@example.invalid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(8 * 24 * time.Hour)
+	noWarn := func(id string, err error) { t.Errorf("warned about %s: %v", id, err) }
+
+	// The pass runs while a reminder by hand is going out.
+	var passSent int
+	byHand := func(register.InviteReminder) error {
+		n, err := h.reg.RemindDue(func(register.InviteReminder) error { return nil }, noWarn)
+		passSent = n
+		return err
+	}
+	if _, err := h.reg.RemindInvite(operator, inv.ID, byHand); err != nil {
+		t.Fatal(err)
+	}
+	if passSent != 0 {
+		t.Errorf("the pass sent %d while a reminder by hand was going out", passSent)
+	}
+
+	// A reminder by hand is asked for while the pass is sending.
+	inv2, _, err := h.reg.CreateEmailedInvite(operator, "registrar", 14*24*time.Hour,
+		register.InviteRecipient{Email: "rhys@example.invalid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(8 * 24 * time.Hour)
+	var handErr error
+	sent, err := h.reg.RemindDue(func(d register.InviteReminder) error {
+		_, handErr = h.reg.RemindInvite(operator, d.Invite.ID, func(register.InviteReminder) error {
+			t.Error("a reminder by hand went out while the pass was sending")
+			return nil
+		})
+		return nil
+	}, noWarn)
+	if err != nil || sent != 1 || !errors.Is(handErr, register.ErrRemindedRecently) {
+		t.Fatalf("pass sent %d (%v); by hand: %v", sent, err, handErr)
+	}
+	if n := len(reminders(t, h, inv2.ID)); n != 1 {
+		t.Errorf("%d invite.remind transactions, want 1", n)
+	}
+
+	// Within a day of the pass's reminder, one by hand is refused.
+	h.now = h.now.Add(time.Hour)
+	if _, err := h.reg.RemindInvite(operator, inv2.ID, (&fakeSender{}).send); !errors.Is(err, register.ErrRemindedRecently) {
+		t.Errorf("a reminder by hand an hour after the pass's: %v", err)
+	}
+}
+
+// A reminder that went out is recorded even if the invitation was
+// accepted while it was being sent: it was written, and the day's limit
+// counts from it.
+func TestAReminderThatWentOutIsRecorded(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	operator := h.principal("operator-1", "operator")
+	inv, secret, err := h.reg.CreateEmailedInvite(operator, "registrar", 14*24*time.Hour,
+		register.InviteRecipient{Email: "ana@example.invalid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.tick()
+	got, err := h.reg.RemindInvite(operator, inv.ID, func(register.InviteReminder) error {
+		_, _, err := h.reg.RedeemInvite("gov", "sub-ana", inv.ID, secret)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("a reminder sent as the invitation was accepted: %v", err)
+	}
+	if got.Status != "used" || got.RemindedAt != h.now.Unix() {
+		t.Errorf("answered %+v", got)
+	}
+	if n := len(reminders(t, h, inv.ID)); n != 1 {
+		t.Errorf("%d invite.remind transactions, want 1", n)
+	}
+}
+
 func TestAReminderTheMailerRefusedIsNotRecorded(t *testing.T) {
 	h := newHarness(t)
 	h.tick()
@@ -190,11 +276,11 @@ func TestAReminderTheMailerRefusedIsNotRecorded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mailer := &fakeSender{down: errors.New("mail: graph answered 503")}
+	mailer := &fakeSender{down: errors.New("mail: sender answered 503")}
 	h.tick()
 	_, err = h.reg.RemindInvite(operator, inv.ID, mailer.send)
 	var notSent *register.ReminderNotSent
-	if !errors.As(err, &notSent) || !strings.Contains(err.Error(), "graph answered 503") {
+	if !errors.As(err, &notSent) || !strings.Contains(err.Error(), "sender answered 503") {
 		t.Fatalf("with the mailer down: %v", err)
 	}
 	if got := listedIDs(t, h, "operator-1", "operator")[inv.ID]; got.RemindedAt != 0 {
