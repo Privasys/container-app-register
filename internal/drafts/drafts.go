@@ -57,7 +57,14 @@ type Draft struct {
 	UpdatedAt      int64  `json:"updated_at"`
 	Revision       int    `json:"revision"`
 	ResubmissionOf string `json:"resubmission_of,omitempty"`
+	// Summary is set only in a list: the payload properties the workflow
+	// names for it, and nothing else of the payload.
+	Summary map[string]any `json:"summary,omitempty"`
 }
+
+// summaryLimit is the longest text a summary carries: a value longer than
+// a name or a reference is left out rather than cut.
+const summaryLimit = 200
 
 // Store keeps drafts in a directory, one file per draft, under a directory
 // per owner named by a hash, so no name or subject appears on disk.
@@ -215,18 +222,15 @@ func (s *Store) Delete(tenant, owner, id string) error {
 	return nil
 }
 
-// List returns an owner's drafts without their payloads, newest first.
-func (s *Store) List(tenant, owner string) ([]*Draft, error) {
-	return s.list(tenant, owner, nil, false)
+// List returns an owner's drafts without their payloads, newest first. Each
+// carries a summary of the payload properties fields names for its workflow,
+// when they are present; fields may be nil, for none.
+func (s *Store) List(tenant, owner string, fields func(workflow string) []string) ([]*Draft, error) {
+	return s.ListForWorkflows(tenant, owner, nil, fields)
 }
 
-// ListForWorkflows returns an owner's drafts of the given workflows, newest
-// first, with their payloads if asked.
-func (s *Store) ListForWorkflows(tenant, owner string, workflows []string, includePayload bool) ([]*Draft, error) {
-	return s.list(tenant, owner, workflows, includePayload)
-}
-
-func (s *Store) list(tenant, owner string, workflows []string, includePayload bool) ([]*Draft, error) {
+// ListForWorkflows is List for the drafts of the given workflows only.
+func (s *Store) ListForWorkflows(tenant, owner string, workflows []string, fields func(workflow string) []string) ([]*Draft, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entries, err := os.ReadDir(s.ownerDir(tenant, owner))
@@ -248,9 +252,15 @@ func (s *Store) list(tenant, owner string, workflows []string, includePayload bo
 		if len(workflows) > 0 && !slices.Contains(workflows, d.Workflow) {
 			continue
 		}
-		if !includePayload {
-			d.Payload = nil
+		d.Summary = map[string]any{}
+		if fields != nil {
+			for _, f := range fields(d.Workflow) {
+				if v, ok := summaryValue(d.Payload[f]); ok {
+					d.Summary[f] = v
+				}
+			}
 		}
+		d.Payload = nil
 		out = append(out, d)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -260,4 +270,19 @@ func (s *Store) list(tenant, owner string, workflows []string, includePayload bo
 		return out[i].ID < out[j].ID
 	})
 	return out, nil
+}
+
+// summaryValue is a single short value, read from an envelope's value
+// member when the property is one.
+func summaryValue(v any) (any, bool) {
+	if m, ok := v.(map[string]any); ok {
+		v = m["value"]
+	}
+	switch t := v.(type) {
+	case string:
+		return t, len(t) <= summaryLimit
+	case float64, bool:
+		return t, true
+	}
+	return nil, false
 }

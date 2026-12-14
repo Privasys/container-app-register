@@ -93,7 +93,7 @@ paths:
       tags: [Membership]
       summary: Who the caller is here, including a caller who holds no role yet
       responses:
-        "200": { description: "status is member, no_role or refused. A member's affiliations and current appointments (class, key, role, and the values of the appointment's keys) are listed. work_api is 1 when the paged work APIs and version-checked automatic workflows are available; 2 adds resumable filings. history_api is 1 when records support paged history. private_record_search lists the classes the acting role may search." }
+        "200": { description: "status is member, no_role or refused. A member's affiliations and current appointments (class, key, role, and the values of the appointment's keys) are listed. work_api is 1 when the paged work APIs are available; 2 adds resumable filings. history_api is 1 when records support paged history. private_record_search lists the classes the acting role may search." }
 
   /api/v1/members:
     get:
@@ -456,7 +456,6 @@ paths:
       responses:
         "200": { description: Proposed, and decided under policy when the workflow permits it }
         "403": { description: The acting role may not propose this }
-        "409": { description: The record has changed since the expected version }
 
   /api/v1/tasks:
     get:
@@ -501,11 +500,10 @@ paths:
       parameters:
         - { name: paged, in: query, schema: { type: boolean } }
         - { name: workflow, in: query, description: Required for paged results, schema: { type: string } }
-        - { name: include_payload, in: query, schema: { type: boolean } }
         - { name: limit, in: query, schema: { type: integer, maximum: 100 } }
         - { name: offset, in: query, schema: { type: integer, minimum: 0 } }
       responses:
-        "200": { description: Paged requests return drafts and total }
+        "200": { description: "Each draft carries summary, the payload properties its workflow names in draft_list_fields, and never the payload. Paged requests return drafts and total." }
     post:
       tags: [Workflows]
       summary: Start a draft or reopen the proposal it replaces
@@ -596,14 +594,13 @@ paths:
         - { name: kind, in: query, schema: { type: array, items: { type: string } } }
         - { name: at, in: query, description: Inclusive upper sequence for the snapshot, schema: { type: integer } }
         - { name: before, in: query, description: Exclusive sequence from next_before, schema: { type: integer } }
-        - { name: summary, in: query, description: Include counts by UTC day, schema: { type: boolean } }
         - { name: ref_type, in: query, schema: { type: string } }
         - { name: target, in: query, schema: { type: string } }
         - { name: from, in: query, schema: { type: integer } }
         - { name: to, in: query, schema: { type: integer } }
         - { name: limit, in: query, schema: { type: integer } }
       responses:
-        "200": { description: Paged results include at and total. next_before is present when another page exists. }
+        "200": { description: "Paged results include at and total; total stops at 1000, with total_capped set when there are more. next_before is present when another page exists." }
 
   /api/v1/log/{txid}:
     get:
@@ -917,7 +914,6 @@ components:
       type: object
       properties:
         object_id: { type: string, description: Required for every action except create }
-        expected_version: { type: integer, description: Match the reviewed record version for an automatically decided change. An identical retry returns the earlier outcome. }
         payload: { type: object }
         evidence:
           type: object

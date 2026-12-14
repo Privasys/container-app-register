@@ -173,6 +173,11 @@ type Workflow struct {
 	// whose payload is not a whole record (a status change carrying
 	// evidence, say).
 	Input json.RawMessage `json:"input,omitempty"`
+	// DraftListFields names the properties of the class that a list of
+	// drafts shows for a draft of this workflow, so a list can be sorted or
+	// grouped without reading each draft. Each is a single value, or an
+	// envelope whose value member is one, and none may be personal data.
+	DraftListFields []string `json:"draft_list_fields,omitempty"`
 
 	compiledInput *jsonschema.Schema
 }
@@ -458,6 +463,23 @@ func (p *Pack) validate() error {
 			}
 			w.compiledInput = compiled
 		}
+		seenField := map[string]bool{}
+		for _, field := range w.DraftListFields {
+			prop, ok := class.compiled.Properties[field]
+			switch {
+			case !ok:
+				return fmt.Errorf("pack: workflow %q lists draft field %q, which class %q does not declare",
+					w.Name, field, class.Name)
+			case prop.Register != nil && prop.Register.PII:
+				return fmt.Errorf("pack: workflow %q lists draft field %q, which is personal data: "+
+					"the list of drafts shows only what is not", w.Name, field)
+			case !singleValue(prop):
+				return fmt.Errorf("pack: workflow %q lists draft field %q, which is not a single value", w.Name, field)
+			case seenField[field]:
+				return fmt.Errorf("pack: workflow %q lists draft field %q twice", w.Name, field)
+			}
+			seenField[field] = true
+		}
 		p.workflowByName[w.Name] = w
 	}
 
@@ -727,4 +749,18 @@ func (p *Pack) validateWorkCounts() error {
 		seen[w.Role+"/"+w.Name] = true
 	}
 	return nil
+}
+
+// singleValue says whether a property holds one scalar, directly or as the
+// value member of an envelope.
+func singleValue(s *jsonschema.Schema) bool {
+	switch s.Type {
+	case "string", "integer", "number", "boolean":
+		return true
+	case "object":
+		v := s.Properties["value"]
+		return v != nil && v.Type != "object" && v.Type != "array" && v.Type != "" &&
+			(v.Register == nil || !v.Register.PII)
+	}
+	return false
 }

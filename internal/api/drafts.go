@@ -64,6 +64,21 @@ type shownDraft struct {
 	UpdatedByDisplay string `json:"updated_by_display,omitempty"`
 }
 
+// listedDraft is a draft in a list, whose summary is always present, empty
+// when the workflow names no properties or the draft has none of them yet.
+type listedDraft struct {
+	shownDraft
+	Summary map[string]any `json:"summary"`
+}
+
+func listed(shown []shownDraft) []listedDraft {
+	out := make([]listedDraft, len(shown))
+	for i, d := range shown {
+		out[i] = listedDraft{shownDraft: d, Summary: d.Summary}
+	}
+	return out
+}
+
 // withNames names the authors of drafts the caller was already served.
 func withNames(req *request, list ...*drafts.Draft) ([]shownDraft, error) {
 	subs := make([]string, 0, 2*len(list))
@@ -103,7 +118,13 @@ func (s *Server) listDrafts(req *request) (any, error) {
 			}
 		}
 	}
-	list, err := store.ListForWorkflows(req.p.Tenant, owner, workflows, paged && boolParam(req.r, "include_payload"))
+	pk := req.reg.Pack()
+	list, err := store.ListForWorkflows(req.p.Tenant, owner, workflows, func(workflow string) []string {
+		if w := pk.Workflow(workflow); w != nil {
+			return w.DraftListFields
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -125,13 +146,13 @@ func (s *Server) listDrafts(req *request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"drafts": shown, "count": len(shown), "total": len(visible)}, nil
+		return map[string]any{"drafts": listed(shown), "count": len(shown), "total": len(visible)}, nil
 	}
 	shown, err := withNames(req, visible...)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"drafts": shown}, nil
+	return map[string]any{"drafts": listed(shown)}, nil
 }
 
 func mayResumeDraft(req *request, d *drafts.Draft) error {
