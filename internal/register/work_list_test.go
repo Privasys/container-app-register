@@ -93,3 +93,44 @@ func TestWorkPagesFollowTheWorkflowsTheRoleDecides(t *testing.T) {
 		t.Fatalf("a workflow the role does not decide: %+v %v", others, err)
 	}
 }
+
+// A capped total says so, and paging carries on past it to the end.
+func TestCappedTotalsKeepPaging(t *testing.T) {
+	h := newHarness(t)
+	defer register.SetListCap(2)()
+	clerk := h.principal("clerk-one", "clerk")
+	for _, reference := range []string{"PTY-1101", "PTY-1102", "PTY-1103", "PTY-1104", "PTY-1105"} {
+		h.tick()
+		if _, err := h.reg.Propose(clerk, "register_owner", register.ProposeRequest{Payload: map[string]any{
+			"kind": "company", "country": "FR", "name": "Specimen Holdings", "reference": reference,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	auditor := h.principal("auditor-one", "auditor")
+	filter := register.TaskFilter{Workflows: []string{"register_owner"}, Limit: 2}
+	seen := map[string]bool{}
+	for pages := 0; ; pages++ {
+		page, err := h.reg.ListTaskPage(auditor, filter)
+		if err != nil || pages > 5 {
+			t.Fatalf("page %d: %+v %v", pages, page, err)
+		}
+		if pages == 0 && (!page.TotalCapped || page.Total != 2) {
+			t.Errorf("first page total %d, capped %v", page.Total, page.TotalCapped)
+		}
+		for _, task := range page.Tasks {
+			seen[task.ID] = true
+		}
+		if page.NextOffset == nil {
+			break
+		}
+		filter.Offset = *page.NextOffset
+	}
+	if len(seen) != 5 {
+		t.Errorf("paged through %d of 5 proposals", len(seen))
+	}
+	records, total, capped, err := h.reg.ListObjectsWithCount(auditor, register.ListFilter{Class: "owner", Limit: 1})
+	if err != nil || len(records) != 1 || total != 2 || !capped {
+		t.Errorf("records: %d, total %d, capped %v, %v", len(records), total, capped, err)
+	}
+}

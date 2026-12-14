@@ -44,7 +44,7 @@ type TaskPage struct {
 
 // A listing counts at most listCap rows, and a text search, which must
 // open each proposal, looks through at most the searchCap most recent.
-const (
+var (
 	listCap   = 1000
 	searchCap = 250
 )
@@ -216,7 +216,8 @@ func (r *Register) ListTaskPage(p *auth.Principal, f TaskFilter) (TaskPage, erro
 		return nil
 	})
 	page.Count = len(page.Tasks)
-	if page.Count > 0 && offset+page.Count < page.Total {
+	// A capped total is a floor: a full page may have more behind it.
+	if page.Count > 0 && (offset+page.Count < page.Total || page.TotalCapped && page.Count == limit) {
 		next := offset + page.Count
 		page.NextOffset = &next
 	}

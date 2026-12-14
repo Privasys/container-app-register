@@ -205,7 +205,7 @@ func (r *Register) ListFilingWork(p *auth.Principal, workflows []string, waiting
 			return a.Int("updated_at") < b.Int("updated_at") || a.Int("updated_at") == b.Int("updated_at") && a.Str("id") < b.Str("id")
 		})
 		for _, row := range rows {
-			if page.Total == listCap {
+			if page.Total == max(listCap, offset+limit) {
 				page.TotalCapped = true
 				break
 			}
@@ -228,7 +228,7 @@ func (r *Register) ListFilingWork(p *auth.Principal, workflows []string, waiting
 		return nil
 	})
 	page.Count = len(page.Tasks)
-	if page.Count > 0 && offset+page.Count < page.Total {
+	if page.Count > 0 && (offset+page.Count < page.Total || page.TotalCapped && page.Count == limit) {
 		next := offset + page.Count
 		page.NextOffset = &next
 	}
