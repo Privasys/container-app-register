@@ -567,7 +567,7 @@ func classify(err error) (int, string) {
 		return http.StatusGone, ""
 	case errors.Is(err, register.ErrWalletNotBound):
 		return http.StatusPreconditionFailed, "wallet_not_bound"
-	case errors.Is(err, register.ErrOneOrganisation):
+	case errors.Is(err, register.ErrOneOrganisation), errors.Is(err, register.ErrStaleRecord):
 		return http.StatusConflict, ""
 	case strings.Contains(text, "may not"), strings.Contains(text, "separation of duties"),
 		strings.Contains(text, "is not a proposing role"), strings.Contains(text, "only the proposer"),
