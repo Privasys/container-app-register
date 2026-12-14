@@ -61,6 +61,8 @@ type Invite struct {
 	// OrganisationAdmin whether they will administer it.
 	Organisation      string `json:"organisation,omitempty"`
 	OrganisationAdmin bool   `json:"organisation_admin,omitempty"`
+	// Level is the access level the person joins the organisation at.
+	Level string `json:"level,omitempty"`
 	// AppointmentClass and Appointment name the appointment record the
 	// person is bound to, for an invitation to an appointment.
 	AppointmentClass string `json:"appointment_class,omitempty"`
@@ -70,6 +72,9 @@ type Invite struct {
 	// it is finished the recipient is destroyed and To is absent.
 	Emailed bool          `json:"emailed,omitempty"`
 	To      *InviteeShown `json:"to,omitempty"`
+	// RemindedAt is when the person was last reminded of an emailed
+	// invitation, by the hourly pass or by hand; absent when never.
+	RemindedAt int64 `json:"reminded_at,omitempty"`
 	// IssuedUnder is the role the invitation was issued under; "system"
 	// for one the register issued itself.
 	IssuedUnder string `json:"issued_under,omitempty"`
@@ -434,6 +439,10 @@ type InviteRequest struct {
 	// one replaces, for the same organisation and role. It is withdrawn in
 	// the same transaction if it is still open.
 	Renews string `json:",omitempty"`
+	// Level is the access level the person joins the organisation at; empty,
+	// the pack's default level for a colleague. The organisation's first
+	// person administers it and joins at no level.
+	Level string
 }
 
 // Invite issues an invitation. Whoever manages the register's members may
@@ -448,6 +457,9 @@ func (r *Register) Invite(p *auth.Principal, req InviteRequest) (*Invite, string
 	}
 	if req.To != nil && req.Label != "" {
 		return nil, "", fmt.Errorf("an emailed invitation has no label: the name it is for is sealed")
+	}
+	if p.Withholds(auth.DenyInvite) {
+		return nil, "", fmt.Errorf("%s may not invite anyone", p.Refusal())
 	}
 	var (
 		inv    *Invite
@@ -468,6 +480,9 @@ func (r *Register) Invite(p *auth.Principal, req InviteRequest) (*Invite, string
 			}
 		}
 		if req.Appointment != "" {
+			if req.Level != "" {
+				return fmt.Errorf("an access level is held in an organisation, not in an appointment")
+			}
 			var err error
 			inv, secret, err = r.inviteToAppointment(tx, p, req, renew)
 			return err
@@ -486,6 +501,35 @@ func (r *Register) Invite(p *auth.Principal, req InviteRequest) (*Invite, string
 				return err
 			}
 			org = &inviteOrganisation{key: req.Organisation, admin: len(affiliates) == 0}
+			switch {
+			case org.admin && req.Level != "":
+				return fmt.Errorf("the first person of organisation %s administers it, whatever their level: invite them with none", req.Organisation)
+			case org.admin:
+			case req.Level != "":
+				// Levels are the administrators' to give: anyone else who
+				// may invite names none, and the person joins at the default.
+				if err := r.mayAdminister(tx, p, org.key); err != nil {
+					return fmt.Errorf("%s may not choose the access level a person joins organisation %s at: invite them with none", p.Refusal(), org.key)
+				}
+				if err := r.checkLevel(tx, p.Tenant, org.key, req.Level); err != nil {
+					return err
+				}
+				org.level = req.Level
+			default:
+				// The default applies where it narrows a role the
+				// organisation holds; elsewhere it would mean nothing.
+				if d := r.pk.DefaultLevel(); d != "" {
+					applies, err := r.levelApplies(tx, p.Tenant, org.key, d)
+					if err != nil {
+						return err
+					}
+					if applies {
+						org.level = d
+					}
+				}
+			}
+		} else if req.Level != "" {
+			return fmt.Errorf("an access level is held in an organisation: name the organisation")
 		}
 		narrowed, err := r.invitesNarrowed(tx, p, req.Role, org)
 		if err != nil {
@@ -666,8 +710,8 @@ func (r *Register) invitesThrough(tx *store.Tx, p *auth.Principal, role, key str
 }
 
 func (r *Register) CreateInvite(p *auth.Principal, role, label string, validFor time.Duration) (*Invite, string, error) {
-	if !p.Can(auth.PermMembers) {
-		return nil, "", fmt.Errorf("%s may not manage members", p.Acting)
+	if !p.Can(auth.PermMembers) || p.Withholds(auth.DenyInvite) {
+		return nil, "", fmt.Errorf("%s may not manage members", p.Refusal())
 	}
 	var (
 		inv    *Invite
@@ -685,8 +729,8 @@ func (r *Register) CreateInvite(p *auth.Principal, role, label string, validFor 
 // will write to. Their address and name are sealed, so there is no label:
 // a label is written in the clear, and it would be the same name.
 func (r *Register) CreateEmailedInvite(p *auth.Principal, role string, validFor time.Duration, to InviteRecipient) (*Invite, string, error) {
-	if !p.Can(auth.PermMembers) {
-		return nil, "", fmt.Errorf("%s may not manage members", p.Acting)
+	if !p.Can(auth.PermMembers) || p.Withholds(auth.DenyInvite) {
+		return nil, "", fmt.Errorf("%s may not manage members", p.Refusal())
 	}
 	if len([]rune(to.Name)) > 128 || len([]rune(to.Organisation)) > 128 {
 		return nil, "", fmt.Errorf("a name or organisation is at most 128 characters")
@@ -790,6 +834,13 @@ func (r *Register) createInvite(tx *store.Tx, author model.Author, tenant, role,
 				Values: map[string]any{"role": org.issuedUnder},
 			})
 		}
+		if org.level != "" {
+			inv.Level = org.level
+			ops = append(ops, model.WriteOp{
+				Table: "invite_levels", Key: map[string]any{"id": inv.ID},
+				Values: map[string]any{"level": org.level},
+			})
+		}
 	}
 	env.Refs = membershipRefs(inv)
 	forgetScope := ""
@@ -834,6 +885,8 @@ type inviteOrganisation struct {
 	admin bool
 	// issuedUnder is the role of an inviter who manages only some roles.
 	issuedUnder string
+	// level is the access level the person joins at.
+	level string
 }
 
 // narrowedInviteStands checks an invitation issued by someone who manages
@@ -861,6 +914,13 @@ func (r *Register) inviteOrganisationOf(tx *store.Tx, inv *Invite) error {
 		return err
 	}
 	inv.Organisation, inv.OrganisationAdmin = row.Str("organisation"), row.Bool("admin")
+	level, err := tx.QueryOne("SELECT level FROM `invite_levels` WHERE id = " + store.Lit(inv.ID))
+	if err != nil {
+		return err
+	}
+	if level != nil {
+		inv.Level = level.Str("level")
+	}
 	return nil
 }
 
@@ -901,42 +961,13 @@ func (r *Register) Invites(p *auth.Principal) ([]*Invite, error) {
 		}
 		out = make([]*Invite, 0, len(rows))
 		for _, row := range rows {
-			inv := r.decodeInvite(row)
-			if err := r.inviteOrganisationOf(tx, inv); err != nil {
-				return err
-			}
-			if err := r.inviteAppointmentOf(tx, inv); err != nil {
-				return err
-			}
-			if err := r.inviteRevocationOf(tx, inv); err != nil {
-				return err
-			}
-			if err := r.inviteRenewalOf(tx, inv); err != nil {
-				return err
-			}
-			ours, err := r.issuedByParty(tx, p, row, inv)
+			inv, ok, err := r.showInvite(tx, p, row, names)
 			if err != nil {
 				return err
 			}
-			if !ours && !p.Can(auth.PermInvitations) {
-				continue
+			if ok {
+				out = append(out, inv)
 			}
-			if err := r.inviteeOf(tx, inv); err != nil {
-				return err
-			}
-			if inv.Organisation != "" && inv.Status == "open" {
-				if inv.OrganisationRoles, err = r.organisationRolesIn(tx, p.Tenant, inv.Organisation); err != nil {
-					return err
-				}
-			}
-			if ours || p.PII {
-				inv.UsedByDisplay = names[inv.UsedBy]
-				inv.CreatedByDisplay = names[inv.CreatedBy]
-				inv.RevokedByDisplay = names[inv.RevokedBy]
-			} else {
-				inv.To = nil
-			}
-			out = append(out, inv)
 		}
 		return nil
 	})
@@ -945,6 +976,47 @@ func (r *Register) Invites(p *auth.Principal) ([]*Invite, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
 	return out, nil
+}
+
+// showInvite reads one invitation as the caller may see it, and says
+// whether they may see it at all, under the rule Invites describes.
+func (r *Register) showInvite(tx *store.Tx, p *auth.Principal, row store.Row, names map[string]string) (*Invite, bool, error) {
+	inv := r.decodeInvite(row)
+	if err := r.inviteOrganisationOf(tx, inv); err != nil {
+		return nil, false, err
+	}
+	if err := r.inviteAppointmentOf(tx, inv); err != nil {
+		return nil, false, err
+	}
+	if err := r.inviteRevocationOf(tx, inv); err != nil {
+		return nil, false, err
+	}
+	if err := r.inviteRenewalOf(tx, inv); err != nil {
+		return nil, false, err
+	}
+	ours, err := r.issuedByParty(tx, p, row, inv)
+	if err != nil {
+		return nil, false, err
+	}
+	if !ours && !p.Can(auth.PermInvitations) {
+		return nil, false, nil
+	}
+	if err := r.inviteeOf(tx, inv); err != nil {
+		return nil, false, err
+	}
+	if inv.Organisation != "" && inv.Status == "open" {
+		if inv.OrganisationRoles, err = r.organisationRolesIn(tx, p.Tenant, inv.Organisation); err != nil {
+			return nil, false, err
+		}
+	}
+	if ours || p.PII {
+		inv.UsedByDisplay = names[inv.UsedBy]
+		inv.CreatedByDisplay = names[inv.CreatedBy]
+		inv.RevokedByDisplay = names[inv.RevokedBy]
+	} else {
+		inv.To = nil
+	}
+	return inv, true, nil
 }
 
 // RevokeInvite withdraws an invitation nobody has used, saying why when the
@@ -1137,6 +1209,14 @@ func (r *Register) RedeemInvite(tenant, sub, id, secret string) (*Invite, *model
 				Table: "affiliations", Key: map[string]any{"tenant": tenant, "sub": sub, "organisation": inv.Organisation},
 				Values: map[string]any{"admin": inv.OrganisationAdmin, "since": at, "txid": model.TxIDPlaceholder},
 			})
+			// The person holds the level the invitation gives, and no other.
+			levelKey := map[string]any{"tenant": tenant, "sub": sub, "organisation": inv.Organisation}
+			if inv.Level != "" {
+				ops = append(ops, model.WriteOp{Table: "affiliation_levels", Key: levelKey,
+					Values: map[string]any{"level": inv.Level, "since": at, "txid": model.TxIDPlaceholder}})
+			} else {
+				ops = append(ops, model.WriteOp{Table: "affiliation_levels", Key: levelKey, Delete: true})
+			}
 			// Joining brings every role the organisation holds, and with an
 			// organisation role, the organisation takes it on; the person
 			// must be able to hold all of them together.
