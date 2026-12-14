@@ -703,12 +703,20 @@ func (r *Register) closeLinkOps(tx *store.Tx, w *writeCtx, e pack.Effect, ctx *t
 		return nil, fmt.Errorf("no open %s to close", class.Name)
 	}
 	target := row.Str("object_id")
-	current, err := r.headVersion(tx, class, target)
-	if err != nil {
-		return nil, err
+	// On the version this write set already prepared of the link, when
+	// there is one: the store does not hold it yet.
+	var base map[string]any
+	if p := w.written[target]; p != nil {
+		base = p.payload
+	} else {
+		current, err := r.headVersion(tx, class, target)
+		if err != nil {
+			return nil, err
+		}
+		base = current.Payload
 	}
 	payload := map[string]any{}
-	for k, v := range current.Payload {
+	for k, v := range base {
 		payload[k] = v
 	}
 	for _, k := range sortedKeys(e.Set) {
