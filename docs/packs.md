@@ -336,12 +336,17 @@ read.
 `POST /api/v1/invites` takes an optional `renews`, the id of an invitation
 the new one replaces. The caller's party must have issued it, under the
 rule above; nobody may have used it; and the new invitation must be for the
-same organisation, role and appointment. If it is still open it is
+same organisation, role and appointment, and for the same person: an
+emailed invitation is renewed by email to the same address, and only
+while the register still holds it (once an invitation expires or is
+withdrawn, who it was for is destroyed, and it is issued afresh instead);
+a link is renewed by a link. If it is still open it is
 withdrawn in the same transaction, its `revoked_reason` naming the renewal.
 The new invitation carries `renews`, the old one `renewed_by`, and the
 renewal's transaction relates to `invite:<old id>` as well as its own. An
 invitation is renewed once: renewing it again is refused, so renew the
 renewal instead.
+
 `GET /api/v1/organisations/{key}/members` carries each person's recorded
 name as `display`.
 
