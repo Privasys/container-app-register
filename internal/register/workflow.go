@@ -119,6 +119,9 @@ func (r *Register) Propose(p *auth.Principal, workflowName string, req ProposeRe
 
 	var out *Outcome
 	err := r.st.Do(func(tx *store.Tx) error {
+		if err := r.checkReplacement(tx, p, wf, req); err != nil {
+			return err
+		}
 		if req.ObjectID != "" {
 			row, err := r.objectRow(tx, p.Tenant, req.ObjectID)
 			if err != nil {

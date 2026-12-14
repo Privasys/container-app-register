@@ -763,6 +763,11 @@ func TestRetentionPrunesSupersededVersionsOnly(t *testing.T) {
 	if pruned.Policy != "P02" {
 		t.Errorf("the read should name the policy, got %q", pruned.Policy)
 	}
+	history, err := h.reg.PagedHistory(registrar, vehicle, register.HistoryFilter{Version: 1})
+	if err != nil || history.Count != 1 || !history.History[0].Version.Pruned ||
+		history.History[0].Version.PrunePolicy != "P02" {
+		t.Fatalf("pruned version in history: %+v %v", history, err)
+	}
 	// The current version is untouched: retention removes history, not
 	// the present.
 	if _, err := h.reg.GetObject(registrar, vehicle); err != nil {

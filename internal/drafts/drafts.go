@@ -30,6 +30,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -91,6 +92,11 @@ type Draft struct {
 	UpdatedBy string `json:"updated_by"`
 	UpdatedAt int64  `json:"updated_at"`
 	Revision  int    `json:"revision"`
+	// ResubmissionOf is the returned proposal this draft answers.
+	ResubmissionOf string `json:"resubmission_of,omitempty"`
+	// Summary is set only in a list: the payload properties the workflow
+	// names for it, and nothing else of the payload.
+	Summary map[string]any `json:"summary,omitempty"`
 	// Sections keeps, for each top-level property of the payload, the
 	// version it is at and who saved it last. A draft written before
 	// sections were kept has none: each of its sections is at version 0.
@@ -156,6 +162,10 @@ func (d *Draft) putEvidence(key, digest string, present bool, author string, at 
 	}
 	d.EvidenceSections[key] = Section{Version: d.EvidenceSections[key].Version + 1, UpdatedBy: author, UpdatedAt: at}
 }
+
+// summaryLimit is the longest text a summary carries: a value longer than
+// a name or a reference is left out rather than cut.
+const summaryLimit = 200
 
 // Store keeps drafts in a directory, one file per draft, under a directory
 // per owner named by a hash, so no name or subject appears on disk.
@@ -231,16 +241,26 @@ func (s *Store) write(path string, d *Draft) error {
 
 // Create starts a draft.
 func (s *Store) Create(tenant, owner, author, workflow, title, scheme string, payload map[string]any) (*Draft, error) {
+	return s.CreateFrom(tenant, owner, author, workflow, title, scheme, payload, nil, "")
+}
+
+// CreateFrom keeps one replacement draft per returned proposal and owner.
+func (s *Store) CreateFrom(tenant, owner, author, workflow, title, scheme string, payload map[string]any, evidence map[string]string, returned string) (*Draft, error) {
 	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
-		return nil, err
+	if returned == "" {
+		if _, err := rand.Read(raw); err != nil {
+			return nil, err
+		}
+	} else {
+		sum := sha256.Sum256([]byte(tenant + "\x00" + owner + "\x00" + returned))
+		copy(raw, sum[:16])
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	at := s.now().Unix()
 	d := &Draft{
-		ID: hex.EncodeToString(raw), Owner: owner, Workflow: workflow, Title: title, Payload: payload, Scheme: scheme,
-		CreatedBy: author, CreatedAt: at, UpdatedBy: author, UpdatedAt: at, Revision: 1,
+		ID: hex.EncodeToString(raw), Owner: owner, Workflow: workflow, Title: title, Payload: payload, Evidence: evidence, Scheme: scheme,
+		CreatedBy: author, CreatedAt: at, UpdatedBy: author, UpdatedAt: at, Revision: 1, ResubmissionOf: returned,
 	}
 	if len(payload) > 0 {
 		d.Sections = make(map[string]Section, len(payload))
@@ -248,7 +268,19 @@ func (s *Store) Create(tenant, owner, author, workflow, title, scheme string, pa
 			d.Sections[name] = Section{Version: 1, UpdatedBy: author, UpdatedAt: at}
 		}
 	}
+	if len(evidence) > 0 {
+		d.EvidenceSections = make(map[string]Section, len(evidence))
+		for key := range evidence {
+			d.EvidenceSections[key] = Section{Version: 1, UpdatedBy: author, UpdatedAt: at}
+		}
+	}
 	path, _ := s.path(tenant, owner, d.ID)
+	if returned != "" {
+		prior, err := s.read(path)
+		if !errors.Is(err, ErrNotFound) {
+			return prior, err
+		}
+	}
 	return d, s.write(path, d)
 }
 
@@ -405,8 +437,15 @@ func (s *Store) Delete(tenant, owner, id string) error {
 	return nil
 }
 
-// List returns an owner's drafts without their payloads, newest first.
-func (s *Store) List(tenant, owner string) ([]*Draft, error) {
+// List returns an owner's drafts without their payloads, newest first. Each
+// carries a summary of the payload properties fields names for its workflow,
+// when they are present; fields may be nil, for none.
+func (s *Store) List(tenant, owner string, fields func(workflow string) []string) ([]*Draft, error) {
+	return s.ListForWorkflows(tenant, owner, nil, fields)
+}
+
+// ListForWorkflows is List for the drafts of the given workflows only.
+func (s *Store) ListForWorkflows(tenant, owner string, workflows []string, fields func(workflow string) []string) ([]*Draft, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entries, err := os.ReadDir(s.ownerDir(tenant, owner))
@@ -425,9 +464,40 @@ func (s *Store) List(tenant, owner string) ([]*Draft, error) {
 		if err != nil {
 			continue
 		}
+		if len(workflows) > 0 && !slices.Contains(workflows, d.Workflow) {
+			continue
+		}
+		d.Summary = map[string]any{}
+		if fields != nil {
+			for _, f := range fields(d.Workflow) {
+				if v, ok := summaryValue(d.Payload[f]); ok {
+					d.Summary[f] = v
+				}
+			}
+		}
 		d.Payload = nil
 		out = append(out, d)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].UpdatedAt != out[j].UpdatedAt {
+			return out[i].UpdatedAt > out[j].UpdatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out, nil
+}
+
+// summaryValue is a single short value, read from an envelope's value
+// member when the property is one.
+func summaryValue(v any) (any, bool) {
+	if m, ok := v.(map[string]any); ok {
+		v = m["value"]
+	}
+	switch t := v.(type) {
+	case string:
+		return t, len(t) <= summaryLimit
+	case float64, bool:
+		return t, true
+	}
+	return nil, false
 }

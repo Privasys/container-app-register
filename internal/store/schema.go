@@ -209,6 +209,9 @@ var baseTables = []tableDDL{
 			"CREATE INDEX `task_proposer` ON `tasks` (tenant, proposer_sub, updated_at)",
 			"CREATE INDEX `task_proposer_state` ON `tasks` (tenant, proposer_sub, state, updated_at)",
 			"CREATE INDEX `task_time` ON `tasks` (tenant, updated_at)",
+			// The proposals of one workflow, for the roles that decide it.
+			"CREATE INDEX `task_workflow` ON `tasks` (tenant, workflow, updated_at)",
+			"CREATE INDEX `task_workflow_state` ON `tasks` (tenant, workflow, state, updated_at)",
 		},
 	},
 	{

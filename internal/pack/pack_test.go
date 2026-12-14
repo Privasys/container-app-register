@@ -35,3 +35,36 @@ func TestProjectedColumnsCannotShadowTheQueryTable(t *testing.T) {
 		t.Fatalf("the unmodified pack must load: %v", err)
 	}
 }
+
+// A workflow may name the properties its drafts show in the list of drafts:
+// only properties of its class, and none that is personal data.
+func TestDraftListFieldsAreDeclaredAndNotPersonal(t *testing.T) {
+	doc, err := os.ReadFile("../../packs/car-register/pack.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const anchor = `"message": "Register owner {{payload.reference}}",`
+	if !strings.Contains(string(doc), anchor) {
+		t.Fatal("the fixture no longer declares register_owner as the test expects")
+	}
+	with := func(fields string) []byte {
+		return []byte(strings.Replace(string(doc), anchor, anchor+` "draft_list_fields": `+fields+`,`, 1))
+	}
+	for fields, want := range map[string]string{
+		`["reference", "colour"]`: `workflow "register_owner" lists draft field "colour", which class "owner" does not declare`,
+		`["reference", "name"]`:   `workflow "register_owner" lists draft field "name", which is personal data`,
+		`["kind", "kind"]`:        `workflow "register_owner" lists draft field "kind" twice`,
+	} {
+		_, err := pack.Load(with(fields))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", fields, err, want)
+		}
+	}
+	p, err := pack.Load(with(`["reference", "kind"]`))
+	if err != nil {
+		t.Fatalf("a good list must load: %v", err)
+	}
+	if got := p.Workflow("register_owner").DraftListFields; len(got) != 2 || got[0] != "reference" || got[1] != "kind" {
+		t.Errorf("the fields loaded as %v", got)
+	}
+}

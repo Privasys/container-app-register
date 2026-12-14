@@ -242,6 +242,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/sources/{name}/{key}/import", s.wrap(s.importFromSource))
 
 	mux.HandleFunc("GET /api/v1/records", s.wrap(s.listRecords))
+	mux.HandleFunc("POST /api/v1/records/search", s.wrap(s.searchPrivateRecords))
 	mux.HandleFunc("GET /api/v1/records/{id}", s.wrap(s.getRecord))
 	mux.HandleFunc("GET /api/v1/records/{id}/history", s.wrap(s.recordHistory))
 	mux.HandleFunc("GET /api/v1/records/{id}/versions/{version}", s.wrap(s.getRecordVersion))
@@ -562,6 +563,8 @@ func classify(err error) (int, string) {
 	}
 	text := err.Error()
 	switch {
+	case errors.Is(err, register.ErrUnavailableReturn):
+		return http.StatusNotFound, ""
 	case errors.Is(err, register.ErrInvite):
 		return http.StatusGone, ""
 	case errors.Is(err, register.ErrWalletNotBound):

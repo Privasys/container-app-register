@@ -38,10 +38,10 @@ func TestADraftIsSavedByRevisionAndBelongsToItsOwner(t *testing.T) {
 	if _, err := s.Get("gov", "dealer-0002", d.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("another firm read the draft: %v", err)
 	}
-	if list, _ := s.List("gov", "dealer-0002"); len(list) != 0 {
+	if list, _ := s.List("gov", "dealer-0002", nil); len(list) != 0 {
 		t.Errorf("another firm lists %d drafts", len(list))
 	}
-	list, err := s.List("gov", "dealer-0001")
+	list, err := s.List("gov", "dealer-0001", nil)
 	if err != nil || len(list) != 1 || list[0].Payload != nil {
 		t.Fatalf("list: %+v %v", list, err)
 	}
@@ -213,5 +213,73 @@ func TestColleaguesSavingDifferentSectionsBothSucceed(t *testing.T) {
 	whole, err := s.Save("gov", "dealer-0001", "sub-ana", d.ID, got.Revision, "Polo", map[string]any{"vehicle": map[string]any{"model": "Polo"}, "notes": "x"}, nil)
 	if err != nil || whole.Sections["vehicle"].Version != 3 || whole.Sections["notes"].Version != 1 {
 		t.Errorf("a whole save: %v %+v", err, whole)
+	}
+}
+
+// The list shows the payload properties the workflow names, and nothing
+// else of the payload; a draft without them has an empty summary.
+func TestTheListSummarisesOnlyTheNamedFields(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create("gov", "firm", "sub-ana", "register_vehicle", "Blue Golf", "1.0.0",
+		map[string]any{"vin": "WVWZZZ1KZAW000001", "model": "Golf", "owner_name": "Ana North"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create("gov", "firm", "sub-ana", "register_vehicle", "Empty", "1.0.0", map[string]any{"model": "Polo"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create("gov", "firm", "sub-ana", "flag_stolen", "Stolen", "1.0.0", map[string]any{"vin": "WVWZZZ1KZAW000002"}); err != nil {
+		t.Fatal(err)
+	}
+	fields := func(workflow string) []string {
+		if workflow == "register_vehicle" {
+			return []string{"vin", "plate"}
+		}
+		return nil
+	}
+	list, err := s.List("gov", "firm", fields)
+	if err != nil || len(list) != 3 {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	for _, d := range list {
+		if d.Payload != nil || d.Summary == nil {
+			t.Errorf("%s: payload %v, summary %v", d.Title, d.Payload, d.Summary)
+		}
+		switch d.Title {
+		case "Blue Golf":
+			if len(d.Summary) != 1 || d.Summary["vin"] != "WVWZZZ1KZAW000001" {
+				t.Errorf("the summary is %v", d.Summary)
+			}
+		default:
+			if len(d.Summary) != 0 {
+				t.Errorf("%s: the summary is %v", d.Title, d.Summary)
+			}
+		}
+	}
+	got, err := s.Get("gov", "firm", list[0].ID)
+	if err != nil || got.Summary != nil || got.Payload == nil {
+		t.Errorf("a draft read in full: %+v %v", got, err)
+	}
+}
+
+// A summary carries an envelope's value and leaves out a long text.
+func TestTheSummaryCarriesShortSingleValues(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create("gov", "firm", "sub-ana", "register_vehicle", "Golf", "1.0.0", map[string]any{
+		"vin": map[string]any{"value": "WVWZZZ1KZAW000001", "status": "checked"}, "model": strings.Repeat("x", 201),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.List("gov", "firm", func(string) []string { return []string{"vin", "model"} })
+	if err != nil || len(list) != 1 {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	if got := list[0].Summary; len(got) != 1 || got["vin"] != "WVWZZZ1KZAW000001" {
+		t.Errorf("the summary is %v", got)
 	}
 }

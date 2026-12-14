@@ -238,3 +238,88 @@ func TestColleaguesWritingOneDraftAreToldOnlyWhenTheirSectionsCross(t *testing.T
 		t.Errorf("a stale whole save answered %d %v", status, out)
 	}
 }
+
+// A page of drafts may hold several workflows, as a page of tasks does.
+func TestAPageOfDraftsHoldsEveryWorkflowAskedFor(t *testing.T) {
+	ts, srv, reg := newTestServer(t)
+	srv.TrustSession = true
+	store, err := drafts.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Drafts = store
+	if _, err := reg.BootstrapMember("sub-clerk", "clerk"); err != nil {
+		t.Fatal(err)
+	}
+	srv.Ready(reg, auth.DevVerifier{})
+	for _, workflow := range []string{"register_owner", "first_registration", "scrappage"} {
+		if status, out := call(t, ts, http.MethodPost, "/api/v1/drafts", "sub-clerk", `{"workflow":"`+workflow+`","payload":{}}`); status != http.StatusOK {
+			t.Fatalf("create %s: %d %v", workflow, status, out)
+		}
+	}
+	status, out := call(t, ts, http.MethodGet, "/api/v1/drafts?paged=true&workflow=register_owner&workflow=first_registration", "sub-clerk", "")
+	if status != http.StatusOK || out["total"].(float64) != 2 {
+		t.Fatalf("paged: %d %v", status, out)
+	}
+	for _, d := range out["drafts"].([]any) {
+		if w := d.(map[string]any)["workflow"]; w != "register_owner" && w != "first_registration" {
+			t.Errorf("a %v draft was listed", w)
+		}
+	}
+	if status, _ := call(t, ts, http.MethodGet, "/api/v1/drafts?paged=true&workflow=register_owner&workflow=flag_stolen", "sub-clerk", ""); status != http.StatusForbidden {
+		t.Errorf("a workflow the clerk may not draft was listed: %d", status)
+	}
+}
+
+// The list of drafts carries the payload properties the workflow names, and
+// nothing else of the payload.
+func TestTheDraftListCarriesTheNamedFields(t *testing.T) {
+	ts, srv, reg := newTestServerWith(t, func(p map[string]any) {
+		for _, w := range p["workflows"].([]any) {
+			if w := w.(map[string]any); w["name"] == "register_owner" {
+				w["draft_list_fields"] = []any{"reference", "kind"}
+			}
+		}
+	})
+	srv.TrustSession = true
+	store, err := drafts.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Drafts = store
+	if _, err := reg.BootstrapMember("sub-clerk", "clerk"); err != nil {
+		t.Fatal(err)
+	}
+	srv.Ready(reg, auth.DevVerifier{})
+
+	call(t, ts, http.MethodPost, "/api/v1/drafts", "sub-clerk",
+		`{"workflow":"register_owner","title":"Dupont","payload":{"reference":"PTY-1001","kind":"company","name":"Specimen Holdings"}}`)
+	call(t, ts, http.MethodPost, "/api/v1/drafts", "sub-clerk",
+		`{"workflow":"register_owner","title":"Blank","payload":{"country":"FR"}}`)
+	status, out := call(t, ts, http.MethodGet, "/api/v1/drafts", "sub-clerk", "")
+	listed, _ := out["drafts"].([]any)
+	if status != http.StatusOK || len(listed) != 2 {
+		t.Fatalf("list: %d %v", status, out)
+	}
+	for _, d := range listed {
+		d := d.(map[string]any)
+		summary, ok := d["summary"].(map[string]any)
+		if !ok || d["payload"] != nil {
+			t.Errorf("the draft is listed as %v", d)
+			continue
+		}
+		switch d["title"] {
+		case "Dupont":
+			if len(summary) != 2 || summary["reference"] != "PTY-1001" || summary["kind"] != "company" {
+				t.Errorf("the summary is %v", summary)
+			}
+		default:
+			if len(summary) != 0 {
+				t.Errorf("a draft without the fields is summarised as %v", summary)
+			}
+		}
+	}
+	if status, out := call(t, ts, http.MethodGet, "/api/v1/drafts", "sub-nobody", ""); status == http.StatusOK && len(out["drafts"].([]any)) != 0 {
+		t.Errorf("someone else lists %v", out)
+	}
+}
