@@ -544,6 +544,9 @@ func (p *Pack) validate() error {
 	if err := p.validateConsole(); err != nil {
 		return fmt.Errorf("pack: %w", err)
 	}
+	if err := p.validateLevels(); err != nil {
+		return fmt.Errorf("pack: %w", err)
+	}
 	if err := p.validateInvitations(); err != nil {
 		return fmt.Errorf("pack: %w", err)
 	}

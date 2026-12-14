@@ -62,6 +62,7 @@ const (
 	KindOrganisationRecord = "organisation.record"
 	KindNotificationSent   = "notification.sent"
 	KindAffiliationAdmin   = "affiliation.admin"
+	KindAffiliationLevel   = "affiliation.level"
 	KindPackSeed           = "pack.seed"
 	KindWalletBind         = "wallet.bind"
 

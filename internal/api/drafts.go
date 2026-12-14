@@ -38,7 +38,7 @@ func mayDraft(req *request, workflow string) error {
 		return fmt.Errorf("no workflow named %q", workflow)
 	}
 	if !req.p.CanOn(auth.PermPropose, workflow) {
-		return fmt.Errorf("%s may not propose %s", req.p.Acting, workflow)
+		return fmt.Errorf("%s may not propose %s", req.p.Refusal(), workflow)
 	}
 	return nil
 }
