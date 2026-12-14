@@ -488,6 +488,11 @@ func (r *Register) Invite(p *auth.Principal, req InviteRequest) (*Invite, string
 				return fmt.Errorf("the first person of organisation %s administers it, whatever their level: invite them with none", req.Organisation)
 			case org.admin:
 			case req.Level != "":
+				// Levels are the administrators' to give: anyone else who
+				// may invite names none, and the person joins at the default.
+				if err := r.mayAdminister(tx, p, org.key); err != nil {
+					return fmt.Errorf("%s may not choose the access level a person joins organisation %s at: invite them with none", p.Refusal(), org.key)
+				}
 				if err := r.checkLevel(tx, p.Tenant, org.key, req.Level); err != nil {
 					return err
 				}

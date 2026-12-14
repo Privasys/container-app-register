@@ -8,13 +8,15 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/Privasys/container-app-register/internal/auth"
 )
 
 // Level is an access level within an organisation: "Read only", say. It
 // only ever takes away: Deny lists the permissions it removes from the
-// roles a person holds through their organisation, and auth.DenyInvite
-// ("invite") removes inviting anyone. Roles held in person or by appointment are
-// not narrowed.
+// roles a person holds through their organisation, and the words in
+// auth.DenyWords remove acts no permission gates ("invite", "accept"…).
+// Roles held in person or by appointment are not narrowed.
 type Level struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
@@ -37,6 +39,13 @@ func (p *Pack) validateLevels() error {
 		return nil
 	}
 	seen := map[string]bool{}
+	verbs := map[string]bool{}
+	for _, spec := range p.model.Roles() {
+		for _, perm := range spec.Permissions {
+			verb, _, _ := strings.Cut(perm, ":")
+			verbs[verb] = true
+		}
+	}
 	for i := range p.Organisations.Levels {
 		l := &p.Organisations.Levels[i]
 		if !levelName.MatchString(l.Name) {
@@ -71,6 +80,11 @@ func (p *Pack) validateLevels() error {
 				return fmt.Errorf("level %s denies %q, which is not a permission", l.Name, d)
 			}
 			verb, name, scoped := strings.Cut(d, ":")
+			// An entry that names no act and no verb a role grants would
+			// take nothing away: a misspelt "Read only" would allow all.
+			if !slices.Contains(auth.DenyWords, d) && !verbs[verb] {
+				return fmt.Errorf("level %s denies %q, which no role grants and is not one of %s", l.Name, d, strings.Join(auth.DenyWords, ", "))
+			}
 			if !scoped || name == "*" {
 				continue
 			}

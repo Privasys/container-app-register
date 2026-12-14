@@ -6,6 +6,7 @@ package register
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/Privasys/container-app-register/internal/auth"
 	"github.com/Privasys/container-app-register/internal/model"
@@ -43,41 +44,71 @@ func (r *Register) FillIdentity(tenant string, id *auth.Identity) error {
 			return err
 		}
 		id.Granted = roles
-		id.Level, id.Withheld, id.WithheldFrom, err = r.narrowingIn(tx, tenant, id.Sub)
-		return err
+		return r.narrowingIn(tx, tenant, id)
 	})
 }
 
-// narrowingIn is a person's level, its deny list, and the roles it
-// narrows: those the level names (or all) that the person holds through
-// their organisation and in no other way. A level the pack no longer
-// declares narrows nothing, like no level.
-func (r *Register) narrowingIn(tx *store.Tx, tenant, sub string) (string, []string, []string, error) {
-	affs, err := r.affiliationsIn(tx, tenant, sub)
+// narrowingIn puts on an identity the person's level, its title, its deny
+// list, and the roles it narrows: those the level names (or all) that the
+// person holds through their organisation and in no other way. A level
+// the pack no longer declares fails closed: it takes away every verb of
+// those roles and every act, until an administrator gives another level.
+func (r *Register) narrowingIn(tx *store.Tx, tenant string, id *auth.Identity) error {
+	affs, err := r.affiliationsIn(tx, tenant, id.Sub)
 	if err != nil {
-		return "", nil, nil, err
+		return err
 	}
+	var own map[string]bool
 	for _, a := range affs {
-		level := r.pk.Level(a.Level)
-		if a.Admin || level == nil || len(level.Deny) == 0 {
+		if a.Admin || a.Level == "" {
 			continue
 		}
-		own, err := r.rolesHeldOtherwise(tx, tenant, sub)
-		if err != nil {
-			return "", nil, nil, err
+		level := r.pk.Level(a.Level)
+		if level != nil && len(level.Deny) == 0 {
+			continue
+		}
+		if own == nil {
+			if own, err = r.rolesHeldOtherwise(tx, tenant, id.Sub); err != nil {
+				return err
+			}
 		}
 		var from []string
 		for _, role := range a.Roles {
-			if level.Narrows(role) && !own[role] {
+			if (level == nil || level.Narrows(role)) && !own[role] {
 				from = append(from, role)
 			}
 		}
 		if len(from) == 0 {
-			return "", nil, nil, nil
+			continue
 		}
-		return level.Name, slices.Clone(level.Deny), from, nil
+		id.Level, id.LevelTitle, id.WithheldFrom = a.Level, a.Level, from
+		if level == nil {
+			id.Withheld = r.everyVerbOf(from)
+		} else {
+			id.LevelTitle, id.Withheld = level.Title, slices.Clone(level.Deny)
+		}
+		return nil
 	}
-	return "", nil, nil, nil
+	return nil
+}
+
+// everyVerbOf is a deny list that takes away all that roles give, and
+// every act a level can take away.
+func (r *Register) everyVerbOf(roles []string) []string {
+	out := slices.Clone(auth.DenyWords)
+	for _, role := range roles {
+		spec := r.pk.Model().Role(role)
+		if spec == nil {
+			continue
+		}
+		for _, perm := range spec.Permissions {
+			verb, _, _ := strings.Cut(perm, ":")
+			if !slices.Contains(out, verb) {
+				out = append(out, verb)
+			}
+		}
+	}
+	return out
 }
 
 // rolesHeldOtherwise are the roles a person holds in person or by a

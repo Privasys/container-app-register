@@ -42,10 +42,12 @@ type Identity struct {
 	// asserted. The API layer fills it in from the member table.
 	Granted []string
 	// Level is the access level the person holds in their organisation,
-	// and Withheld the permissions it takes away from WithheldFrom, the
-	// roles they hold only through that organisation. The API layer fills
-	// them in with Granted; empty, nothing is withheld.
+	// LevelTitle its title, and Withheld the permissions it takes away
+	// from WithheldFrom, the roles they hold only through that
+	// organisation. The API layer fills them in with Granted; empty,
+	// nothing is withheld.
 	Level        string
+	LevelTitle   string
 	Withheld     []string
 	WithheldFrom []string
 	Claims       map[string]any

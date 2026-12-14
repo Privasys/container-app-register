@@ -74,10 +74,10 @@ func (r *Register) WorkCounts(p *auth.Principal) (*WorkCounts, error) {
 	if err != nil {
 		return nil, err
 	}
-	level, withheld, from := p.Narrowing()
 	for _, role := range p.Roles {
-		as, err := r.pk.Model().Resolve(&auth.Identity{Sub: p.Sub, Display: p.Display, Email: p.Email, Granted: p.Roles,
-			Level: level, Withheld: withheld, WithheldFrom: from}, p.Tenant, role)
+		id := &auth.Identity{Sub: p.Sub, Display: p.Display, Email: p.Email, Granted: p.Roles}
+		p.Narrowing(id)
+		as, err := r.pk.Model().Resolve(id, p.Tenant, role)
 		if err != nil {
 			return nil, err
 		}

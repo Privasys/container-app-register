@@ -250,7 +250,8 @@ func (r *Register) Propose(p *auth.Principal, workflowName string, req ProposeRe
 }
 
 // Accept records the second party's answer on a two-party workflow.
-// Only the named counterparty can give it, whatever roles they hold.
+// Only the named counterparty can give it, whatever roles they hold, and
+// not when their access level denies accept.
 func (r *Register) Accept(p *auth.Principal, taskID string, accept bool, reason string) (*Outcome, error) {
 	var out *Outcome
 	err := r.st.Do(func(tx *store.Tx) error {
@@ -267,6 +268,9 @@ func (r *Register) Accept(p *auth.Principal, taskID string, accept bool, reason 
 		}
 		if task.Counterparty != p.Sub {
 			return fmt.Errorf("only %s can answer this proposal", task.Counterparty)
+		}
+		if p.WithholdsInPerson(auth.DenyAccept) {
+			return fmt.Errorf("%s may not answer a proposal as its counterparty", p.Refusal())
 		}
 		at := r.now()
 		state, answer := model.TaskAwaitingReview, "accepted"
