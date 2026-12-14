@@ -90,6 +90,9 @@ type Register struct {
 	// text is the in-memory index a search for part of a value reads.
 	text textIndex
 
+	// presence remembers who has which proposal open, in memory only.
+	presence presenceBoard
+
 	// reminding holds the invitations whose reminder by hand is being
 	// sent, so two at once do not both write to the person.
 	reminding sync.Map
