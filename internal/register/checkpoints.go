@@ -79,6 +79,7 @@ func (r *Register) IssueCheckpoint(reason string) (*model.SignedCheckpoint, erro
 	if r.notify != nil {
 		r.notify.CheckpointIssued(signed)
 	}
+	r.emitCheckpoint(signed)
 	return signed, nil
 }
 

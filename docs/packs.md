@@ -703,7 +703,7 @@ happens:
 |---|---|
 | `on` | `<workflow>:<event>`, the event one of `proposed`, `approved`, `rejected`, `returned`. A proposal approved under policy is `proposed`, then `approved`. A counterparty who declines is `rejected`. |
 | `template` | The site's email template `emails/<template>.html`. Its `<title>` is the subject. |
-| `to` | Recipient rules, each setting one of: `role` (everyone the register gives that role, by grant, organisation or appointment, whose scope admits the record), `proposer_organisation` (every member of the proposer's organisation), `proposer`. |
+| `to` | Recipient rules, each setting one of: `role` (everyone the register gives that role, by grant, organisation or appointment, whose scope admits the record), `proposer_organisation` (every member of the proposer's organisation), `proposer`, `list` (a named list of addresses in the installation's email settings; see Checkpoints). |
 
 Recipients are resolved once the event's transaction has committed,
 from what is true then. Each person receives one email, at the address
@@ -723,6 +723,42 @@ page the site's `records` names for the class, on the register's
 address, when there is one), and the sender's `BaseURL`, `Office`,
 `OrganisationName`, `SupportEmail` and `TestNotice`. Nothing else of the
 record reaches an email.
+
+### Checkpoints
+
+The register signs a checkpoint of its state every
+`REGISTER_CHECKPOINT_INTERVAL` (24 hours by default). A pack can have
+each one emailed to the people who keep checkpoints outside the
+register, with the signed checkpoint attached, so they can verify the
+register offline later:
+
+```json
+"notifications": [
+  { "on": "checkpoint:scheduled", "template": "checkpoint",
+    "to": [{ "list": "checkpoint-keepers" }, { "role": "auditor" }] }
+]
+```
+
+The events are `checkpoint:scheduled` (the register's own, on its
+interval) and `checkpoint:manual` (one asked for through the API). A
+checkpoint names a `role` or a `list`, never a proposer or a member. A
+`list` is a named list of addresses the installation keeps in its
+email settings, for mailboxes that are not members of the register; the
+pack names the list and each installation sets its own addresses with
+configure:
+
+```json
+{ "mail_lists": { "checkpoint-keepers": ["checkpoints@example.org"] } }
+```
+
+A list given replaces the one held; an empty one removes it. The
+template receives `Checkpoint` (`Register`, `Version`, `Root`, `Head`,
+`Reason`, `ImageDigest`, `IssuedAt` and `KeyID`) with the sender's own
+fields, and the email carries the signed checkpoint as
+`<register>-checkpoint-<date>-v<version>.json`, exactly as
+`GET /api/v1/checkpoints/latest` serves it. Nothing is recorded in the
+history: the record would move the register past the state the
+checkpoint has just signed.
 
 ## Saved queries
 

@@ -162,3 +162,56 @@ func TestSendNotificationFromItsTemplate(t *testing.T) {
 		t.Error("a missing template sent something")
 	}
 }
+
+// A notification carries its attachments to Graph as file attachments.
+func TestANotificationCarriesItsAttachments(t *testing.T) {
+	var sent map[string]any
+	m := testMailer(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/oauth2/v2.0/token") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok", "expires_in": 3600})
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		w.WriteHeader(http.StatusAccepted)
+	})
+	tpl := `<html><head><title>Checkpoint {{.Checkpoint.Version}}</title></head><body>{{.Checkpoint.Root}}</body></html>`
+	if err := os.WriteFile(filepath.Join(m.dir, "checkpoint.html"), []byte(tpl), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := m.SendNotification(context.Background(), Notification{To: "keeper@example.org", Template: "checkpoint",
+		Data:        map[string]any{"Checkpoint": map[string]any{"Version": 42, "Root": "ab"}},
+		Attachments: []Attachment{{Name: "vehicles-checkpoint.json", ContentType: "application/json", Content: []byte(`{"v":42}`)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := sent["message"].(map[string]any)
+	files, _ := msg["attachments"].([]any)
+	if msg["subject"] != "Checkpoint 42" || len(files) != 1 {
+		t.Fatalf("sent %+v", msg)
+	}
+	file := files[0].(map[string]any)
+	if file["@odata.type"] != "#microsoft.graph.fileAttachment" || file["name"] != "vehicles-checkpoint.json" || file["contentBytes"] != "eyJ2Ijo0Mn0=" {
+		t.Errorf("attachment %+v", file)
+	}
+	if sent["saveToSentItems"] != false {
+		t.Error("kept in Sent Items")
+	}
+}
+
+// A call naming a list replaces it, an empty one removes it, and the rest
+// are kept; a list with an unusable address does not validate.
+func TestListsMergeByName(t *testing.T) {
+	held := Settings{Lists: map[string][]string{"keepers": {"a@example.org"}, "auditors": {"b@example.org"}}}
+	got := Settings{Lists: map[string][]string{"keepers": {"c@example.org"}, "auditors": {}}}.Merge(held)
+	if len(got.Lists) != 1 || got.Lists["keepers"][0] != "c@example.org" {
+		t.Fatalf("lists %+v", got.Lists)
+	}
+	if kept := (Settings{}).Merge(held); len(kept.Lists) != 2 {
+		t.Fatalf("a call without lists lost them: %+v", kept.Lists)
+	}
+	bad := Settings{TenantID: "t", ClientID: "c", ClientSecret: "s", Sender: "register@example.org", BaseURL: "https://register.example.org",
+		Lists: map[string][]string{"keepers": {"not an address"}}}
+	if bad.Validate() == nil {
+		t.Error("a list with an unusable address validated")
+	}
+}

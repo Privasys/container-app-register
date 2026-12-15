@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"time"
 
 	"github.com/Privasys/container-app-register/internal/config"
@@ -31,6 +32,9 @@ type mailConfiguration struct {
 	SupportEmail string `json:"mail_support_email,omitempty"`
 	TimeZone     string `json:"mail_time_zone,omitempty"`
 	Production   bool   `json:"mail_production,omitempty"`
+	// Lists are named lists of addresses for the pack's notifications;
+	// a list given replaces the one held, an empty one removes it.
+	Lists map[string][]string `json:"mail_lists,omitempty"`
 }
 
 func (c mailConfiguration) settings() mail.Settings {
@@ -38,6 +42,7 @@ func (c mailConfiguration) settings() mail.Settings {
 		TenantID: c.TenantID, ClientID: c.ClientID, ClientSecret: c.ClientSecret, Sender: c.Sender,
 		BaseURL: c.BaseURL, Office: c.Office, Organisation: c.Organisation,
 		SignInMethod: c.SignInMethod, SupportEmail: c.SupportEmail, TimeZone: c.TimeZone, Production: c.Production,
+		Lists: c.Lists,
 	}
 }
 
@@ -58,7 +63,7 @@ func (a *application) configureMail(document []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	given := doc != (mailConfiguration{})
+	given := !reflect.DeepEqual(doc, mailConfiguration{})
 	if !given && held == nil {
 		return "", nil
 	}

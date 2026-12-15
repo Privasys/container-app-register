@@ -35,3 +35,30 @@ func TestProjectedColumnsCannotShadowTheQueryTable(t *testing.T) {
 		t.Fatalf("the unmodified pack must load: %v", err)
 	}
 }
+
+// A checkpoint notification names a role or an address list, never a
+// proposer or a member, and only the checkpoint events.
+func TestCheckpointNotificationsNameRolesOrLists(t *testing.T) {
+	doc, err := os.ReadFile("../../packs/car-register/pack.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := func(notification string) error {
+		s := strings.TrimSpace(string(doc))
+		_, err := pack.Load([]byte(s[:len(s)-1] + `, "notifications": [` + notification + `]}`))
+		return err
+	}
+	if err := with(`{"on": "checkpoint:scheduled", "template": "checkpoint", "to": [{"list": "checkpoint-keepers"}, {"role": "auditor"}]}`); err != nil {
+		t.Fatalf("a valid checkpoint notification was refused: %v", err)
+	}
+	for bad, want := range map[string]string{
+		`{"on": "checkpoint:event", "template": "checkpoint", "to": [{"list": "keepers"}]}`:               "is not a checkpoint event",
+		`{"on": "checkpoint:manual", "template": "checkpoint", "to": [{"proposer": true}]}`:               "a checkpoint has no proposer or member",
+		`{"on": "checkpoint:manual", "template": "checkpoint", "to": [{"list": "Keepers!"}]}`:             "is not a plain name",
+		`{"on": "checkpoint:manual", "template": "checkpoint", "to": [{"list": "k", "role": "auditor"}]}`: "set exactly one",
+	} {
+		if err := with(bad); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", bad, err, want)
+		}
+	}
+}
