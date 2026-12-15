@@ -5,8 +5,11 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +21,8 @@ import (
 type NoticeMailer interface {
 	SendNotification(ctx context.Context, n mail.Notification) error
 	BaseURL() string
+	// List is a named list of addresses in the sender's settings.
+	List(name string) []string
 }
 
 // NoticeSender writes the notifications that follow workflow events. The
@@ -77,9 +82,18 @@ func (n *NoticeSender) send(ctx context.Context, notice register.Notice) {
 	if mailer == nil {
 		return
 	}
+	recipients := append([]register.NoticeRecipient{}, notice.Recipients...)
+	for _, list := range notice.Lists {
+		for _, address := range mailer.List(list) {
+			if !slices.ContainsFunc(recipients, func(r register.NoticeRecipient) bool { return r.Email == address }) {
+				recipients = append(recipients, register.NoticeRecipient{Email: address})
+			}
+		}
+	}
+	attachments := noticeAttachments(notice)
 	sent := 0
-	for _, to := range notice.Recipients {
-		email := mail.Notification{To: to.Email, Template: notice.Template, Data: n.data(mailer, notice, to)}
+	for _, to := range recipients {
+		email := mail.Notification{To: to.Email, Template: notice.Template, Data: n.data(mailer, notice, to), Attachments: attachments}
 		for attempt := 1; attempt <= 3; attempt++ {
 			err := mailer.SendNotification(ctx, email)
 			if err == nil {
@@ -97,7 +111,12 @@ func (n *NoticeSender) send(ctx context.Context, notice register.Notice) {
 			}
 		}
 	}
-	n.log.Info("notifications: sent", "template", notice.Template, "task", notice.TaskID, "sent", sent, "of", len(notice.Recipients))
+	n.log.Info("notifications: sent", "template", notice.Template, "task", notice.TaskID, "sent", sent, "of", len(recipients))
+	// A checkpoint's email is not recorded: the record would move the
+	// register past the state the checkpoint has just signed.
+	if notice.Checkpoint != nil {
+		return
+	}
 	if _, err := n.reg.RecordNotified(notice, sent); err != nil {
 		n.log.Warn("notifications: not recorded", "task", notice.TaskID, "error", err)
 	}
@@ -114,10 +133,37 @@ func (n *NoticeSender) data(mailer NoticeMailer, notice register.Notice, to regi
 	if notice.At != 0 {
 		out["At"] = time.Unix(notice.At, 0).UTC().Format(time.RFC3339)
 	}
+	if cp := notice.Checkpoint; cp != nil {
+		out["Checkpoint"] = map[string]any{
+			"Register": cp.Checkpoint.Register, "Version": cp.Checkpoint.Version, "Root": cp.Checkpoint.Root,
+			"Head": cp.Checkpoint.Head, "Reason": cp.Checkpoint.Reason, "ImageDigest": cp.Checkpoint.ImageDigest,
+			"IssuedAt": time.Unix(cp.Checkpoint.IssuedAt, 0).UTC().Format(time.RFC3339), "KeyID": cp.KeyID,
+		}
+	}
 	if n.srv != nil && n.srv.site != nil && notice.Key != "" {
 		if page, ok := n.srv.site.Records[notice.Class]; ok {
 			out["RecordURL"] = mailer.BaseURL() + strings.ReplaceAll(page, "{key}", url.PathEscape(notice.Key))
 		}
 	}
 	return out
+}
+
+// noticeAttachments are the files a notice sends: the signed checkpoint a
+// checkpoint event is about, exactly as GET /api/v1/checkpoints/latest
+// serves it, so whoever keeps it can verify it offline.
+func noticeAttachments(notice register.Notice) []mail.Attachment {
+	cp := notice.Checkpoint
+	if cp == nil {
+		return nil
+	}
+	body, err := json.MarshalIndent(cp, "", "  ")
+	if err != nil {
+		return nil
+	}
+	day := time.Unix(cp.Checkpoint.IssuedAt, 0).UTC().Format("2006-01-02")
+	return []mail.Attachment{{
+		Name:        fmt.Sprintf("%s-checkpoint-%s-v%d.json", cp.Checkpoint.Register, day, cp.Checkpoint.Version),
+		ContentType: "application/json",
+		Content:     append(body, '\n'),
+	}}
 }

@@ -4,6 +4,7 @@
 package register_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
@@ -132,5 +133,54 @@ func TestNotificationsAreValidatedAtLoad(t *testing.T) {
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A signed checkpoint is written to the address lists and roles the pack
+// names for its reason, with the signed checkpoint itself; a checkpoint of
+// a reason no notification names goes nowhere, and nothing is recorded.
+func TestCheckpointsAreSentToTheirLists(t *testing.T) {
+	doc := map[string]any{}
+	if err := json.Unmarshal(carPackWithStepUp(t, false), &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["notifications"] = []any{
+		map[string]any{"on": "checkpoint:manual", "to": []any{map[string]any{"list": "checkpoint-keepers"}, map[string]any{"role": "operator"}}, "template": "checkpoint"},
+	}
+	raw, _ := json.Marshal(doc)
+	h := newHarnessWith(t, t.TempDir(), raw)
+	notices := &sink{}
+	h.reg.SetNoticeSink(notices)
+	if _, err := h.reg.BootstrapMember("operator-1", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.reg.SeeIdentity("operator-1", "operator-1@example.org", "Olga Operator"); err != nil {
+		t.Fatal(err)
+	}
+	notices.take()
+	h.tick()
+	signed, err := h.reg.IssueCheckpoint(register.ReasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := notices.take()
+	if len(sent) != 1 || sent[0].Template != "checkpoint" || sent[0].Event != "manual" || sent[0].Checkpoint != signed ||
+		!slices.Equal(sent[0].Lists, []string{"checkpoint-keepers"}) || !slices.Equal(emails(sent[0]), []string{"operator-1@example.org"}) {
+		t.Fatalf("checkpoint notices %+v", sent)
+	}
+	before := signed.Checkpoint.Version
+	// Another reason: no notification names it.
+	h.tick()
+	if _, err := h.reg.SeeIdentity("sub-ana", "ana@example.org", "Ada Keeper"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.reg.IssueCheckpoint(register.ReasonScheduled); err != nil {
+		t.Fatal(err)
+	}
+	if got := notices.take(); len(got) != 0 {
+		t.Fatalf("a scheduled checkpoint was sent with no notification naming it: %+v", got)
+	}
+	if latest := h.reg.LatestCheckpoint(); latest.Checkpoint.Version <= before {
+		t.Fatalf("the second checkpoint did not move: %d", latest.Checkpoint.Version)
 	}
 }

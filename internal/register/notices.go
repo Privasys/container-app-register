@@ -48,6 +48,12 @@ type Notice struct {
 	// Public holds the record's public fields, for a class that has any.
 	Public     map[string]any
 	Recipients []NoticeRecipient
+	// Lists are the named address lists the notice also goes to, which
+	// the sender resolves from its own settings.
+	Lists []string
+	// Checkpoint is the signed checkpoint a checkpoint event is about,
+	// sent with the email.
+	Checkpoint *model.SignedCheckpoint
 }
 
 // NoticeRecipient is one person a notice is written to.
@@ -285,4 +291,69 @@ func (r *Register) RecordNotified(n Notice, sent int) (*model.Transaction, error
 		return err
 	})
 	return txn, err
+}
+
+// emitCheckpoint resolves and hands on the notices that follow a signed
+// checkpoint, so the people who hold the checkpoints outside the register
+// receive each one. Nothing is recorded: a checkpoint states the register
+// as it is, and writing that it was sent would move the register past the
+// state it has just signed.
+func (r *Register) emitCheckpoint(signed *model.SignedCheckpoint) {
+	if r.notices == nil || signed == nil {
+		return
+	}
+	rules := r.pk.NotificationsOn(pack.CheckpointEvents, signed.Checkpoint.Reason)
+	if len(rules) == 0 {
+		return
+	}
+	var notices []Notice
+	err := r.st.Do(func(tx *store.Tx) error {
+		for _, n := range rules {
+			out := Notice{
+				Template: n.Template, Workflow: pack.CheckpointEvents, Event: signed.Checkpoint.Reason,
+				At: signed.Checkpoint.IssuedAt, Checkpoint: signed,
+			}
+			subs := []string{}
+			for _, rule := range n.To {
+				switch {
+				case rule.List != "":
+					if !containsString(out.Lists, rule.List) {
+						out.Lists = append(out.Lists, rule.List)
+					}
+				case rule.Role != "":
+					holders, err := r.holdersOf(tx, r.opts.Tenant, rule.Role)
+					if err != nil {
+						return err
+					}
+					for _, sub := range holders {
+						if sub != "" && !strings.HasPrefix(sub, "system:") && !containsString(subs, sub) {
+							subs = append(subs, sub)
+						}
+					}
+				}
+			}
+			sort.Strings(subs)
+			for _, sub := range subs {
+				profile, err := r.profileIn(tx, sub)
+				if err != nil {
+					return err
+				}
+				if profile.Email == "" || profile.Erased {
+					continue
+				}
+				out.Recipients = append(out.Recipients, NoticeRecipient{Sub: sub, Name: profile.Name, Email: profile.Email})
+			}
+			if len(out.Recipients) > 0 || len(out.Lists) > 0 {
+				notices = append(notices, out)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		slog.Warn("notifications: recipients not resolved", "event", "checkpoint:"+signed.Checkpoint.Reason, "error", err)
+		return
+	}
+	for _, n := range notices {
+		r.notices.Deliver(n)
+	}
 }

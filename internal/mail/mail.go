@@ -14,6 +14,7 @@ package mail
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,6 +54,9 @@ type Settings struct {
 	TimeZone string `json:"time_zone,omitempty"`
 	// Production removes the test notice every other instance's emails carry.
 	Production bool `json:"production,omitempty"`
+	// Lists are named lists of addresses a pack's notifications can send
+	// to (a recipient rule's "list"), for mailboxes that are not members.
+	Lists map[string][]string `json:"lists,omitempty"`
 }
 
 // Validate says whether these settings could send anything.
@@ -68,6 +72,13 @@ func (s Settings) Validate() error {
 	if s.TimeZone != "" {
 		if _, err := time.LoadLocation(s.TimeZone); err != nil {
 			return fmt.Errorf("mail: time_zone %q is not a time zone", s.TimeZone)
+		}
+	}
+	for name, list := range s.Lists {
+		for _, address := range list {
+			if !ValidAddress(address) {
+				return fmt.Errorf("mail: list %q holds an address that is not usable", name)
+			}
 		}
 	}
 	return nil
@@ -104,6 +115,21 @@ func (s Settings) Merge(held Settings) Settings {
 		}
 	}
 	s.Production = s.Production || held.Production
+	// A call that names a list replaces it; an empty list removes it.
+	if len(held.Lists) > 0 || len(s.Lists) > 0 {
+		lists := map[string][]string{}
+		for name, list := range held.Lists {
+			lists[name] = list
+		}
+		for name, list := range s.Lists {
+			if len(list) == 0 {
+				delete(lists, name)
+			} else {
+				lists[name] = list
+			}
+		}
+		s.Lists = lists
+	}
 	return s
 }
 
@@ -238,7 +264,20 @@ type Notification struct {
 	// added as BaseURL, Office, OrganisationName, SupportEmail and
 	// TestNotice.
 	Data map[string]any
+	// Attachments go with the email, such as a signed checkpoint.
+	Attachments []Attachment
 }
+
+// Attachment is one file sent with an email.
+type Attachment struct {
+	Name        string
+	ContentType string
+	Content     []byte
+}
+
+// List returns the addresses of a named list in the settings, nil when
+// there is no such list.
+func (m *Mailer) List(name string) []string { return m.settings.Lists[name] }
 
 var notificationName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
@@ -289,26 +328,34 @@ func (m *Mailer) SendNotification(ctx context.Context, n Notification) error {
 	if found == nil {
 		return fmt.Errorf("mail: template %s has no title", n.Template)
 	}
-	return m.send(ctx, n.To, html.UnescapeString(strings.TrimSpace(string(found[1]))), buf.String())
+	return m.send(ctx, n.To, html.UnescapeString(strings.TrimSpace(string(found[1]))), buf.String(), n.Attachments...)
 }
 
 // BaseURL is the address people reach this register at, without a
 // trailing slash.
 func (m *Mailer) BaseURL() string { return strings.TrimRight(m.settings.BaseURL, "/") }
 
-func (m *Mailer) send(ctx context.Context, to, subject, body string) error {
+func (m *Mailer) send(ctx context.Context, to, subject, body string, attachments ...Attachment) error {
 	token, err := m.accessToken(ctx)
 	if err != nil {
 		return err
 	}
-	payload, err := json.Marshal(map[string]any{
-		"message": map[string]any{
-			"subject":      subject,
-			"body":         map[string]string{"contentType": "HTML", "content": body},
-			"toRecipients": []map[string]any{{"emailAddress": map[string]string{"address": to}}},
-		},
-		"saveToSentItems": false,
-	})
+	message := map[string]any{
+		"subject":      subject,
+		"body":         map[string]string{"contentType": "HTML", "content": body},
+		"toRecipients": []map[string]any{{"emailAddress": map[string]string{"address": to}}},
+	}
+	if len(attachments) > 0 {
+		files := make([]map[string]any, 0, len(attachments))
+		for _, a := range attachments {
+			files = append(files, map[string]any{
+				"@odata.type": "#microsoft.graph.fileAttachment", "name": a.Name,
+				"contentType": a.ContentType, "contentBytes": base64.StdEncoding.EncodeToString(a.Content),
+			})
+		}
+		message["attachments"] = files
+	}
+	payload, err := json.Marshal(map[string]any{"message": message, "saveToSentItems": false})
 	if err != nil {
 		return err
 	}
