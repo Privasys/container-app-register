@@ -233,3 +233,45 @@ func TestConfigureNamesAdministratorsAndCanBeRepeated(t *testing.T) {
 		t.Errorf("the register stopped serving after a second configure call: %d", status)
 	}
 }
+
+// A configure call that names the administrators' organisation records it,
+// and its invitation makes the first administrator the organisation's
+// administrator; a later call attaches an administrator named by subject.
+func TestTheFirstAdministratorJoinsTheNamedOrganisation(t *testing.T) {
+	ts, srv, reg := newTestServerWith(t, func(p map[string]any) {
+		p["organisations"] = map[string]any{"class": "owner"}
+		for _, r := range p["roles"].([]any) {
+			if role := r.(map[string]any); role["name"] == "operator" {
+				role["held"] = "either"
+			}
+		}
+	})
+	srv.TrustSession = true
+	org := `"admin_organisation":{"reference":"OPS-1","kind":"company","country":"FR","name":"Vehicle register operations"}`
+	out := map[string]any{}
+	if err := srv.bootstrapMembers(reg, []byte(`{"admin_invite":true,`+org+`}`), out); err != nil {
+		t.Fatal(err)
+	}
+	srv.Ready(reg, auth.DevVerifier{})
+	if out["admin_organisation"] != "OPS-1" || out["admin_organisation_recorded"] != true {
+		t.Fatalf("configure answered %v", out)
+	}
+	id, secret := splitLink(t, out["admin_invite"])
+	if status, body := call(t, ts, http.MethodPost, "/api/v1/invites/"+id+"/redeem", "sub-olga", `{"secret":"`+secret+`"}`); status != http.StatusOK {
+		t.Fatalf("redeem = %d %v", status, body)
+	}
+	status, me := call(t, ts, http.MethodGet, "/api/v1/me", "sub-olga", "")
+	affs, _ := me["affiliations"].([]any)
+	if status != http.StatusOK || len(affs) != 1 || affs[0].(map[string]any)["organisation"] != "OPS-1" || affs[0].(map[string]any)["admin"] != true {
+		t.Fatalf("me = %d %v", status, me)
+	}
+
+	// Named by subject on a later call: attached, and nothing minted again.
+	again := map[string]any{}
+	if err := srv.bootstrapMembers(reg, []byte(`{"admins":"sub-ada","admin_invite":true,`+org+`}`), again); err != nil {
+		t.Fatal(err)
+	}
+	if again["admins_added"] != 1 || again["admin_organisation_recorded"] != false || again["admin_invite"] != nil {
+		t.Fatalf("second configure answered %v", again)
+	}
+}

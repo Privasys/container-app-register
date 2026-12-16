@@ -219,12 +219,16 @@ func (s *Server) bootstrapMembers(reg *register.Register, document []byte, out m
 		Admins      string `json:"admins"`
 		AdminInvite any    `json:"admin_invite"`
 		AdminRole   string `json:"admin_role"`
+		// AdminOrganisation is the organisation the administrators belong
+		// to, as a record of the pack's organisation class: recorded if it
+		// is not yet, and the administrators join it as its administrators.
+		AdminOrganisation map[string]any `json:"admin_organisation"`
 	}
 	if len(document) > 0 {
 		_ = json.Unmarshal(document, &doc)
 	}
 	wantInvite := doc.AdminInvite == true || doc.AdminInvite == "true"
-	if doc.Admins == "" && !wantInvite {
+	if doc.Admins == "" && !wantInvite && len(doc.AdminOrganisation) == 0 {
 		return nil
 	}
 	role := doc.AdminRole
@@ -234,9 +238,29 @@ func (s *Server) bootstrapMembers(reg *register.Register, document []byte, out m
 			return err
 		}
 	}
+	organisation := ""
+	if len(doc.AdminOrganisation) > 0 {
+		key, created, err := reg.BootstrapOrganisation(doc.AdminOrganisation)
+		if err != nil {
+			return fmt.Errorf("admin organisation: %w", err)
+		}
+		organisation = key
+		out["admin_organisation"] = key
+		out["admin_organisation_recorded"] = created
+	}
 	added := 0
 	for _, sub := range strings.Split(doc.Admins, ",") {
 		if sub = strings.TrimSpace(sub); sub == "" {
+			continue
+		}
+		if organisation != "" {
+			txn, err := reg.BootstrapAffiliation(sub, role, organisation)
+			if err != nil {
+				return fmt.Errorf("admin %q: %w", sub, err)
+			}
+			if txn != nil {
+				added++
+			}
 			continue
 		}
 		held, _, err := reg.GrantedRoles(reg.Options().Tenant, sub)
@@ -258,7 +282,7 @@ func (s *Server) bootstrapMembers(reg *register.Register, document []byte, out m
 			return err
 		}
 		if !administered {
-			inv, secret, err := reg.BootstrapInvite(role, 24*time.Hour)
+			inv, secret, err := reg.BootstrapInvite(role, 24*time.Hour, organisation)
 			if err != nil {
 				return fmt.Errorf("admin invite: %w", err)
 			}

@@ -417,6 +417,28 @@ func (r *Register) otherAdministrators(tx *store.Tx, tenant, except string) (int
 		}
 		seen[row.Str("sub")] = true
 	}
+	// A role that manages membership may also be held through an
+	// organisation: its administrators hold it, and so does a member no
+	// access level narrows.
+	orgs, err := tx.Query("SELECT organisation, role FROM `organisation_roles` WHERE tenant = " + store.Lit(tenant))
+	if err != nil {
+		return 0, err
+	}
+	for _, o := range orgs {
+		spec := r.pk.Model().Role(o.Str("role"))
+		if spec == nil || !containsString(spec.Permissions, auth.PermMembers) {
+			continue
+		}
+		affs, err := r.affiliatesIn(tx, tenant, o.Str("organisation"))
+		if err != nil {
+			return 0, err
+		}
+		for _, a := range affs {
+			if a.Sub != except && (a.Admin || a.Level == "") {
+				seen[a.Sub] = true
+			}
+		}
+	}
 	return len(seen), nil
 }
 
@@ -748,16 +770,22 @@ func (r *Register) CreateEmailedInvite(p *auth.Principal, role string, validFor 
 }
 
 // BootstrapInvite issues the first administrator's invitation at
-// configure time, when there is nobody yet who could issue one.
-func (r *Register) BootstrapInvite(role string, validFor time.Duration) (*Invite, string, error) {
+// configure time, when there is nobody yet who could issue one. With an
+// organisation, the person joins it as its administrator, and holds the role
+// through it.
+func (r *Register) BootstrapInvite(role string, validFor time.Duration, organisation string) (*Invite, string, error) {
 	var (
 		inv    *Invite
 		secret string
 	)
+	var org *inviteOrganisation
+	if organisation != "" {
+		org = &inviteOrganisation{key: organisation, admin: true}
+	}
 	err := r.st.Do(func(tx *store.Tx) error {
 		var err error
 		inv, secret, err = r.createInvite(tx, r.systemAuthor("configure"), r.opts.Tenant, role,
-			"First administrator", validFor, nil, nil, nil, nil)
+			"First administrator", validFor, nil, org, nil, nil)
 		return err
 	})
 	return inv, secret, err
@@ -1282,4 +1310,91 @@ func (r *Register) Administered() (bool, error) {
 		return err
 	})
 	return n > 0, err
+}
+
+// BootstrapOrganisation records, at configure time, the organisation the
+// first administrators belong to, so the administrator role is held by an
+// organisation from the start and its administrators can invite and manage
+// their colleagues. The payload is a record of the pack's organisation class;
+// an organisation already recorded under its key is left as it is.
+func (r *Register) BootstrapOrganisation(payload map[string]any) (key string, created bool, err error) {
+	class, err := r.organisationClass()
+	if err != nil {
+		return "", false, err
+	}
+	if err := class.Compiled().Validate(payload); err != nil {
+		return "", false, fmt.Errorf("the organisation does not match the %s schema: %w", class.Name, err)
+	}
+	key = fmt.Sprint(unwrap(payload[class.NaturalKey]))
+	err = r.st.Do(func(tx *store.Tx) error {
+		exists, err := r.organisationExists(tx, r.opts.Tenant, key)
+		if err != nil || exists {
+			return err
+		}
+		at := r.now()
+		w := newWriteCtx(r.opts.Tenant, at)
+		author := r.systemAuthor("configure")
+		w.by = author.Sub
+		_, ops, err := r.createOps(tx, w, class, payload, "")
+		if err != nil {
+			return err
+		}
+		_, err = r.commit(tx, model.Envelope{
+			Kind: model.KindOrganisationRecord, Tenant: r.opts.Tenant, Author: author, Timestamp: at,
+			Message: clip("Record organisation "+key+", named by the deployer in the configure call", model.MaxSummary),
+		}, ops)
+		created = err == nil
+		return err
+	})
+	return key, created, err
+}
+
+// BootstrapAffiliation makes a person an administrator of the bootstrap
+// organisation, holding the role through it, on the deployer's behalf: the
+// first administrator named in the configure call, or one who joined before
+// the organisation was named. A person who already administers it is left
+// alone; one who belongs to another organisation is refused.
+func (r *Register) BootstrapAffiliation(sub, role, organisation string) (*model.Transaction, error) {
+	sub = strings.TrimSpace(sub)
+	var txn *model.Transaction
+	err := r.st.Do(func(tx *store.Tx) error {
+		kind, err := r.roleKind(role, true)
+		if err != nil {
+			return err
+		}
+		affs, err := r.affiliationsIn(tx, r.opts.Tenant, sub)
+		if err != nil {
+			return err
+		}
+		for _, a := range affs {
+			if a.Organisation != organisation {
+				return fmt.Errorf("%w: %s already belongs to organisation %s", ErrOneOrganisation, clip(sub, 24), a.Organisation)
+			}
+		}
+		if belongs, admin, err := r.affiliationIn(tx, r.opts.Tenant, sub, organisation); err != nil || (belongs && admin) {
+			return err
+		}
+		at := r.now()
+		ops := []model.WriteOp{{
+			Table: "affiliations", Key: map[string]any{"tenant": r.opts.Tenant, "sub": sub, "organisation": organisation},
+			Values: map[string]any{"admin": true, "since": at, "txid": model.TxIDPlaceholder},
+		}}
+		orgRoles, err := r.organisationRolesIn(tx, r.opts.Tenant, organisation)
+		if err != nil {
+			return err
+		}
+		if kind == HeldByOrganisation && !slices.Contains(orgRoles, role) {
+			ops = append(ops, model.WriteOp{
+				Table: "organisation_roles", Key: map[string]any{"tenant": r.opts.Tenant, "organisation": organisation, "role": role},
+				Values: map[string]any{"since": at, "txid": model.TxIDPlaceholder},
+			})
+		}
+		txn, err = r.commit(tx, model.Envelope{
+			Kind: model.KindAffiliationAdmin, Tenant: r.opts.Tenant, Author: r.systemAuthor("configure"), Timestamp: at,
+			Message: clip(fmt.Sprintf("%s administers organisation %s as %s, named by the deployer in the configure call", clip(sub, 16), organisation, role), model.MaxSummary),
+			Refs:    organisationRefs(organisation),
+		}, ops)
+		return err
+	})
+	return txn, err
 }

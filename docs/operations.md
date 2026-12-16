@@ -47,6 +47,31 @@ pack, the tenant or the key. It can still name administrators, with
 page of a signed-in person who holds no role yet) or another
 `admin_invite` if every administrator has been removed.
 
+#### The administrators' organisation
+
+In a pack with organisations, the administrators can belong to one from
+the start, so the role is held by the organisation and they can invite
+and manage their colleagues there. `admin_organisation` is a record of
+the pack's organisation class; the register records it if it is not
+recorded yet, the first administrator's invitation makes the person its
+administrator, and each subject in `admins` joins it as an
+administrator too, including one who was named before the organisation
+was:
+
+```json
+{
+  "admin_invite": true,
+  "admin_role": "operator",
+  "admin_organisation": { "reference": "OPS-1", "kind": "company", "country": "FR", "name": "Vehicle register operations" }
+}
+```
+
+The answer names the organisation (`admin_organisation`) and whether
+this call recorded it (`admin_organisation_recorded`). A person who
+already belongs to another organisation is not moved: a person belongs
+to one organisation only. The administrator role must be one an
+organisation may hold (`held`: `organisation` or `either`).
+
 A pack can also be delivered inline as `pack`, which is how a register
 for a domain other than the one baked into the image is brought up
 without rebuilding.

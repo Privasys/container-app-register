@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Privasys/container-app-register/internal/pack"
 	"github.com/Privasys/container-app-register/internal/register"
@@ -397,5 +398,74 @@ func TestAProofStaysWithinTheScope(t *testing.T) {
 	}
 	if _, err := h.reg.NaturalKeyEvidence(police, "lien", "L-1"); err == nil {
 		t.Fatal("proved a key of a class the role may not read")
+	}
+}
+
+// The deployer names the organisation the administrators belong to: it is
+// recorded once, the first administrator's invitation makes the person its
+// administrator holding the role through it, and an administrator who joined
+// before it was named is attached to it; nobody is moved from another
+// organisation.
+func TestTheFirstAdministratorsBelongToTheNamedOrganisation(t *testing.T) {
+	var doc map[string]any
+	if err := json.Unmarshal(carPackWithOrganisations(t), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range doc["roles"].([]any) {
+		if role := r.(map[string]any); role["name"] == "operator" {
+			role["held"] = "either"
+		}
+	}
+	raw, _ := json.Marshal(doc)
+	h := newHarnessWith(t, t.TempDir(), raw)
+	ops := map[string]any{"reference": "OPS-1", "kind": "company", "country": "FR", "name": "Vehicle register operations"}
+
+	key, created, err := h.reg.BootstrapOrganisation(ops)
+	if err != nil || key != "OPS-1" || !created {
+		t.Fatalf("first record: %q %v %v", key, created, err)
+	}
+	if _, created, err := h.reg.BootstrapOrganisation(ops); err != nil || created {
+		t.Fatalf("recorded twice: %v %v", created, err)
+	}
+	if _, _, err := h.reg.BootstrapOrganisation(map[string]any{"reference": "OPS-2"}); err == nil {
+		t.Fatal("an organisation that does not match its class was recorded")
+	}
+
+	h.tick()
+	inv, secret, err := h.reg.BootstrapInvite("operator", 24*time.Hour, "OPS-1")
+	if err != nil || inv.Organisation != "OPS-1" || !inv.OrganisationAdmin {
+		t.Fatalf("invitation %+v %v", inv, err)
+	}
+	h.tick()
+	if _, _, err := h.reg.RedeemInvite("gov", "sub-olga", inv.ID, secret); err != nil {
+		t.Fatal(err)
+	}
+	affs, err := h.reg.Affiliations("gov", "sub-olga")
+	if err != nil || len(affs) != 1 || affs[0].Organisation != "OPS-1" || !affs[0].Admin || !slices.Contains(affs[0].Roles, "operator") {
+		t.Fatalf("the first administrator's affiliation %+v %v", affs, err)
+	}
+
+	// An administrator named before the organisation was, holding the role in person.
+	h.tick()
+	if _, err := h.reg.BootstrapMember("sub-ada", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	h.tick()
+	if txn, err := h.reg.BootstrapAffiliation("sub-ada", "operator", "OPS-1"); err != nil || txn == nil {
+		t.Fatalf("attach: %v", err)
+	}
+	if txn, err := h.reg.BootstrapAffiliation("sub-ada", "operator", "OPS-1"); err != nil || txn != nil {
+		t.Fatalf("attached twice: %v %v", txn, err)
+	}
+	if affs, _ := h.reg.Affiliations("gov", "sub-ada"); len(affs) != 1 || !affs[0].Admin {
+		t.Fatalf("attached administrator %+v", affs)
+	}
+
+	// A member of another organisation is not moved.
+	recordOrganisations(t, h, "FR-9")
+	join(t, h, "operator-1", "sub-bea", register.InviteRequest{Role: "insurer", Organisation: "FR-9"})
+	h.tick()
+	if _, err := h.reg.BootstrapAffiliation("sub-bea", "operator", "OPS-1"); !errors.Is(err, register.ErrOneOrganisation) {
+		t.Fatalf("a member of another organisation was attached: %v", err)
 	}
 }
