@@ -566,7 +566,7 @@ func classify(err error) (int, string) {
 		return http.StatusGone, ""
 	case errors.Is(err, register.ErrWalletNotBound):
 		return http.StatusPreconditionFailed, "wallet_not_bound"
-	case errors.Is(err, register.ErrOneOrganisation):
+	case errors.Is(err, register.ErrOneOrganisation), errors.Is(err, register.ErrStaleRecord):
 		return http.StatusConflict, ""
 	case errors.Is(err, register.ErrRemindedRecently):
 		return http.StatusTooManyRequests, ""

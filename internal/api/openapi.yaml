@@ -446,6 +446,7 @@ paths:
       responses:
         "200": { description: Proposed, and decided under policy when the workflow permits it }
         "403": { description: The acting role may not propose this }
+        "409": { description: The record has changed since the expected version }
 
   /api/v1/drafts:
     get:
@@ -1028,6 +1029,7 @@ components:
       type: object
       properties:
         object_id: { type: string, description: Required for every action except create }
+        expected_version: { type: integer, description: Match the reviewed record version for an automatically decided change. An identical retry returns the earlier outcome. }
         payload: { type: object }
         evidence:
           type: object

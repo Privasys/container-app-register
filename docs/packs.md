@@ -115,7 +115,7 @@ that is `pii`, because a natural key is an index term.
 | --- | --- |
 | `action` | `create`, `update`, `status` or `correct`. Decides whether a proposal needs a target record and what the default effect does. |
 | `independence` | Refuses an approval from the proposer, whatever roles they hold. |
-| `auto_approve` | A proposal that satisfies every condition is committed under policy, in a second transaction authored by `policy` rather than folded silently into the first. A failing condition routes it to a human instead. |
+| `auto_approve` | A proposal that satisfies every condition is committed under policy, in a second transaction authored by `policy` rather than folded silently into the first. A failing condition routes it to a human instead.  A change to an existing record may carry `expected_version`, the version the proposer reviewed: if the record has moved on, the proposal is refused with 409 and nothing is recorded, and an identical retry returns the earlier outcome instead of applying twice. Not available with `counterparty` or with sealed fields in the proposal. |
 | `evidence` | Documents that must accompany a proposal, as SHA-256 digests. The register records that a document with this digest was presented, never the document. |
 | `counterparty` | Names the proposal property carrying a second party's subject. Only that party can accept, whatever roles they hold. |
 | `input` | A schema for proposals that carry something other than a whole record. Without it, `create`, `update` and `correct` validate the payload against the class schema at proposal time. |
@@ -162,13 +162,13 @@ proposed record.
 | --- | --- |
 | `record` | Create, update or move the target record, per the action. |
 | `set_status` | Move a record to a status. `target` templates the record; `class` names its class when it is not the workflow's. |
-| `create_object` | Create a companion record of another class from a templated payload. |
+| `create_object` | Create a companion record of another class from a templated payload. With `optional`, a record whose natural key already exists is left as it is; one that was erased is refused. |
 | `open_link` | The same, for a link record such as an ownership. |
 | `close_link` | Find the matching link through the class's query table, apply `set` to its payload, and optionally move it to `status`. `optional` tolerates finding nothing. |
 
 ### Template references
 
-`{{payload.<field>}}`, `{{object.id}}`, `{{object.natural_key}}`,
+`{{payload.<field>}}`, `{{value.<field>}}` (the field's `value` member when it is an envelope, otherwise the field), `{{object.id}}`, `{{object.natural_key}}`,
 `{{object.class}}`, `{{object.status}}`, `{{task.id}}`,
 `{{actor.sub}}`, `{{actor.display}}`, `{{actor.role}}`, `{{tenant}}`,
 `{{today}}`, `{{now}}`, and `{{created.<class>.id}}` for a record
