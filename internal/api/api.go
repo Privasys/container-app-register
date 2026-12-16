@@ -37,6 +37,7 @@ import (
 
 	"github.com/Privasys/container-app-register/internal/auth"
 	"github.com/Privasys/container-app-register/internal/drafts"
+	"github.com/Privasys/container-app-register/internal/insights"
 	"github.com/Privasys/container-app-register/internal/mail"
 	"github.com/Privasys/container-app-register/internal/register"
 	"github.com/Privasys/container-app-register/internal/source"
@@ -114,6 +115,9 @@ type Server struct {
 	Documents string
 	// Drafts keeps the proposals people are still writing; nil keeps none.
 	Drafts *drafts.Store
+	// Insights keeps the counts of how the pages are used, beside the
+	// store (internal/insights); nil on a standby, which keeps none.
+	Insights *insights.Store
 	// Sources are the fetchers of the configured external sources, by name.
 	Sources atomic.Pointer[map[string]source.Fetcher]
 	// SiteDir holds an adopter site: public pages, shells and static
@@ -254,6 +258,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/drafts/{id}", s.wrap(s.saveDraft))
 	mux.HandleFunc("DELETE /api/v1/drafts/{id}", s.wrap(s.deleteDraft))
 	mux.HandleFunc("POST /api/v1/drafts/{id}/submit", s.wrap(s.submitDraft))
+	mux.HandleFunc("POST /api/v1/insights/reports", s.wrap(s.receiveInsights))
+	mux.HandleFunc("GET /api/v1/insights", s.wrap(s.readInsights))
 
 	mux.HandleFunc("GET /api/v1/tasks", s.wrap(s.listTasks))
 	mux.HandleFunc("GET /api/v1/tasks/{id}", s.wrap(s.getTask))
@@ -562,6 +568,10 @@ func classify(err error) (int, string) {
 	}
 	text := err.Error()
 	switch {
+	case errors.Is(err, insights.ErrNotKept):
+		return http.StatusNotFound, ""
+	case errors.Is(err, errTooManyReports):
+		return http.StatusTooManyRequests, ""
 	case errors.Is(err, register.ErrInvite):
 		return http.StatusGone, ""
 	case errors.Is(err, register.ErrWalletNotBound):

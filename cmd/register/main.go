@@ -33,6 +33,7 @@ import (
 	"github.com/Privasys/container-app-register/internal/auth"
 	"github.com/Privasys/container-app-register/internal/config"
 	"github.com/Privasys/container-app-register/internal/drafts"
+	"github.com/Privasys/container-app-register/internal/insights"
 	"github.com/Privasys/container-app-register/internal/keys"
 	"github.com/Privasys/container-app-register/internal/pack"
 	"github.com/Privasys/container-app-register/internal/platform"
@@ -100,6 +101,13 @@ func run(log *slog.Logger) error {
 			return err
 		}
 		server.Documents = filepath.Join(cfg.DataDir, "documents")
+		// So do the counts of how the pages are used, where they are kept
+		// (internal/insights).
+		if cfg.Insights {
+			if server.Insights, err = insights.Open(filepath.Join(cfg.DataDir, "insights"), 0); err != nil {
+				return err
+			}
+		}
 	}
 	server.Standby = app.standbyStatus
 	server.Deliveries = app.deliveries
